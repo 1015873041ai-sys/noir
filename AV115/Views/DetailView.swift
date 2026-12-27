@@ -12,6 +12,12 @@ struct DetailView: View {
     @State private var showMatchEdit = false
     @State private var showCoverPreview = false
     @State private var showDeleteConfirm = false
+    /// 合并条目移出：勾选的网盘文件 id（多选），
+    /// 待二次确认移出的文件（单选/多选共用）。
+    @State private var selectedFileIDs: Set<String> = []
+    @State private var pendingMoveFiles: [VideoFile] = []
+    @State private var showMoveConfirm = false
+    @State private var moveMessage: String?
     @State private var coverErrorMessage: String?
     @State private var isSettingCover = false
     /// 从 115 读取生成封面中 / 结果反馈（成功或失败原因）。
@@ -25,7 +31,7 @@ struct DetailView: View {
 
     init(entry: LibraryEntry) {
         self.entry = entry
-        _currentCode = State(initialValue: entry.code)
+        _currentCode = State(initialValue: entry.id)
     }
 
     /// 从 store 取最新条目（刮削/改匹配完成后详情自动刷新）。
@@ -47,8 +53,11 @@ struct DetailView: View {
                         headerSection(
                             screenWidth: geometry.size.width * 0.54,
                             maxCoverHeight: max(
-                                geometry.size.height * 0.86, 240))
+                                geometry.size.height * 0.86, 240),
+                            topInset: geometry.safeAreaInsets.top)
                         contentSection
+                            .padding(.top,
+                                     geometry.safeAreaInsets.top + 60)
                             .frame(width: geometry.size.width * 0.46)
                     }
                     .frame(width: geometry.size.width)
@@ -57,12 +66,26 @@ struct DetailView: View {
                         headerSection(
                             screenWidth: geometry.size.width,
                             maxCoverHeight: max(
-                                geometry.size.height * 0.78, 240))
+                                geometry.size.height * 0.78, 240),
+                            topInset: geometry.safeAreaInsets.top)
                         contentSection
                     }
                     .frame(width: geometry.size.width)
                 }
             }
+            .fullBleedScroll()
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                coverCircleButton(systemImage: "chevron.left") {
+                    dismiss()
+                }
+                .accessibilityLabel("返回")
+                Spacer()
+                moreMenu
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showMatchEdit) {
@@ -82,12 +105,32 @@ struct DetailView: View {
             titleVisibility: .visible
         ) {
             Button("删除此影片", role: .destructive) {
-                store.deleteEntries(codes: [current.code])
+                store.deleteEntries(codes: [current.id])
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("只删除媒体库导入记录，不会删除 115 网盘源文件。")
+        }
+        .confirmationDialog(
+            "移出到未识别？",
+            isPresented: $showMoveConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("移出") { performMoveOut() }
+            Button("取消", role: .cancel) {
+                pendingMoveFiles = []
+            }
+        } message: {
+            Text(moveConfirmMessage)
+        }
+        .alert("提示", isPresented: Binding(
+            get: { moveMessage != nil },
+            set: { if !$0 { moveMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { moveMessage = nil }
+        } message: {
+            Text(moveMessage ?? "")
         }
         .alert("主封面设置失败", isPresented: Binding(
             get: { coverErrorMessage != nil },
@@ -100,7 +143,7 @@ struct DetailView: View {
         .playerCover(item: $playbackRequest, store: store)
         .fullScreenCover(isPresented: $showCoverPreview) {
             CoverPreviewView(
-                code: current.code,
+                code: current.id,
                 urlString: current.coverURL ?? current.posterURL,
                 cacheKey: current.coverURL != nil
                     ? current.mainCoverCacheKey
@@ -113,21 +156,30 @@ struct DetailView: View {
     // MARK: 顶部全宽封面
 
     private func headerSection(screenWidth: CGFloat,
-                               maxCoverHeight: CGFloat) -> some View {
+                               maxCoverHeight: CGFloat,
+                               topInset: CGFloat) -> some View {
         // 高清原图 cover_url 做头图（thumb 小图放大不高清）。
-        // 封面在状态栏之下正常显示：宽度全宽全部显示，
-        // 高度按原图真实比例等比换算，完整清晰不拉伸不裁。
+        // 封面满宽完整显示（aspectFit 不裁切不拉伸，
+        // 正面/书脊/背面全露）：高度按原图真实比例
+        // 等比换算；竖版截帧封面高度封顶后在满宽框内
+        // 居中完整适配、两侧留页面底色，绝不裁边。
+        // 封面顶边让出状态栏 + 返回/三个点圆钮一行，
+        // 圆钮浮在封面上边两角上方，不压封面内容。
         let aspect = coverAspect ?? CoverLayout.releaseAspect
         let coverHeight = min(screenWidth / max(aspect, 0.1),
                               maxCoverHeight)
         return VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .frame(width: screenWidth, height: topInset + 60)
             ZStack(alignment: .top) {
                 CachedImageView(
-                    code: current.code,
+                    code: current.id,
                     urlString: current.coverURL ?? current.posterURL,
                     cacheKey: current.coverURL != nil
                         ? current.mainCoverCacheKey
                         : current.posterCacheKey,
+                    fallbackCacheKey: current.posterCacheKey,
+                    fallbackURLString: current.posterURL,
                     mode: .fit,
                     backdrop: AppTheme.background,
                     // 头图全宽 @3x 约 1200px 宽、横图高更高，
@@ -148,16 +200,6 @@ struct DetailView: View {
                         if hasAnyCover { showCoverPreview = true }
                     }
                     .accessibilityLabel(hasAnyCover ? "封面，点按放大预览" : "封面")
-                HStack {
-                    coverCircleButton(systemImage: "chevron.left") {
-                        dismiss()
-                    }
-                    .accessibilityLabel("返回")
-                    Spacer()
-                    moreMenu
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
                 // 无封面（未刮削新导入顶部一片黑）：黑区直接放
                 // 手动截帧入口，不用滑到底部「主封面」。
                 // 未识别的也可在未归类页批量截，这里保留手动。
@@ -177,15 +219,10 @@ struct DetailView: View {
                                      ? (store.pan115CoverReadStage
                                         ?? "正在截取高清帧…")
                                      : "截高清帧作封面")
-                                    .font(.system(size: 16,
-                                                  weight: .semibold))
                             }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
-                            .liquidGlass(in: Capsule())
                         }
-                        .buttonStyle(PressScaleButtonStyle(scale: 0.98))
+                        .buttonStyle(GlassCapsuleButtonStyle(
+                            kind: .normal, compact: false))
                         .disabled(isReadingPan115Cover || isSettingCover)
                         if let pan115CoverMessage {
                             Text(pan115CoverMessage)
@@ -240,7 +277,7 @@ struct DetailView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 42, height: 42)
+                .frame(width: 44, height: 44)
                 .playerLiquidGlass(in: Circle())
                 .contentShape(Circle())
         }
@@ -268,9 +305,9 @@ struct DetailView: View {
                     Label("打开来源页面", systemImage: "safari")
                 }
             }
-            if store.progress(for: current.code) != nil {
+            if store.progress(for: current.id) != nil {
                 Button(role: .destructive) {
-                    store.clearProgress(code: current.code)
+                    store.clearProgress(code: current.id)
                 } label: {
                     Label("清除播放进度", systemImage: "trash")
                 }
@@ -285,7 +322,7 @@ struct DetailView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 42, height: 42)
+                .frame(width: 44, height: 44)
                 .playerLiquidGlass(in: Circle())
                 .contentShape(Circle())
         }
@@ -381,10 +418,10 @@ struct DetailView: View {
 
     // MARK: 播放
 
-    /// 白色大播放钮（深色下白底黑字，浅色下反色）+ 上次进度。
+    /// 主玻璃胶囊播放钮（全宽）+ 上次进度。
     @ViewBuilder
     private var playSection: some View {
-        let progress = store.progress(for: current.code)
+        let progress = store.progress(for: current.id)
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 let file = progress.flatMap { saved in
@@ -392,26 +429,19 @@ struct DetailView: View {
                 } ?? current.preferredPlayableFile
                 if let file {
                     playbackRequest = PlaybackRequest(
-                        code: current.code, file: file)
+                        code: current.id, file: file)
                 }
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 17, weight: .semibold))
                     Text(progress == nil ? "播放" : "继续播放")
-                        .font(.system(size: 18, weight: .semibold))
                 }
-                .foregroundStyle(Color(.systemBackground))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(Color.primary,
-                            in: RoundedRectangle(cornerRadius: 12,
-                                                 style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 30)
                 .hitRect()
             }
-            .buttonStyle(PressScaleButtonStyle(scale: 0.99))
+            .buttonStyle(GlassCapsuleButtonStyle(
+                kind: .primary, compact: false))
             .disabled(current.files.isEmpty)
-            .opacity(current.files.isEmpty ? 0.45 : 1)
 
             if let progress {
                 VStack(alignment: .leading, spacing: 6) {
@@ -426,10 +456,13 @@ struct DetailView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("清除进度") {
-                            store.clearProgress(code: current.code)
+                        Button {
+                            store.clearProgress(code: current.id)
+                        } label: {
+                            Text("清除进度").frame(minHeight: 28)
                         }
-                        .font(.footnote)
+                        .buttonStyle(GlassCapsuleButtonStyle(
+                            kind: .normal, compact: true))
                     }
                 }
             }
@@ -592,7 +625,13 @@ struct DetailView: View {
         return VStack(spacing: 8) {
             ActressAvatarView(
                 name: name,
-                avatarURL: isLead ? metadata.leadActressAvatarURL : nil)
+                avatarURL: isLead
+                    ? metadata.leadActressAvatarURL : nil,
+                customAvatarKey: store.customAvatarKey(
+                    for: name),
+                revision: Int(
+                    store.actressProfile(for: name)?
+                        .updatedAt.timeIntervalSince1970 ?? 0))
                 .frame(width: 72, height: 72)
                 .clipShape(Circle())
                 .overlay {
@@ -641,7 +680,8 @@ struct DetailView: View {
             }
             if !current.manuallyMatched {
                 Button("重新刮削") { store.retryScraping() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(GlassCapsuleButtonStyle(
+                        kind: .normal, compact: false))
                     .disabled(store.isScraping || store.isScanning)
             }
         }
@@ -653,48 +693,129 @@ struct DetailView: View {
             Text("网盘文件（\(current.files.count)）")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(.primary)
-            VStack(spacing: 0) {
-                ForEach(Array(current.files.enumerated()),
-                        id: \.element.id) { index, file in
-                    if index > 0 { Divider().padding(.leading, 52) }
+            VStack(spacing: 10) {
+                ForEach(current.files) { file in
                     fileRow(file)
-                    subtitleRows(file)
                 }
             }
-            .surfaceCard()
+            if current.files.count > 1,
+               !selectedFileIDs.isEmpty {
+                HStack(spacing: 12) {
+                    Text("已选 \(selectedFileIDs.count) 个")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Button("移出所选到未识别") {
+                        requestMoveOut(current.files.filter {
+                            selectedFileIDs.contains($0.id)
+                        })
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(
+                        kind: .normal, compact: true))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .surfaceCard()
+            }
+        }
+    }
+
+    private var moveConfirmMessage: String {
+        let names = pendingMoveFiles.map { $0.name }
+            .joined(separator: "\n")
+        return names
+            + "\n移出后原影片少 \(pendingMoveFiles.count) 个文件，"
+            + "移出的每个文件单独一条进未识别，"
+            + "再重新匹配封面和信息。"
+    }
+
+    private func requestMoveOut(_ files: [VideoFile]) {
+        guard !files.isEmpty else { return }
+        guard files.count < current.files.count else {
+            moveMessage = "至少留一个文件在原影片里，不能全移出。"
+            return
+        }
+        pendingMoveFiles = files
+        showMoveConfirm = true
+    }
+
+    private func performMoveOut() {
+        let files = pendingMoveFiles
+        pendingMoveFiles = []
+        do {
+            try store.moveFilesToUnrecognized(
+                entryID: current.id,
+                fileIDs: files.map { $0.id })
+            selectedFileIDs.subtract(files.map { $0.id })
+        } catch {
+            moveMessage = "移出失败：\(error.localizedDescription)"
         }
     }
 
     private func fileRow(_ file: VideoFile) -> some View {
-        Button {
-            playbackRequest = PlaybackRequest(code: current.code, file: file)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "play.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.name)
-                        .font(.footnote)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(file.isPlayableByAVPlayer
-                         ? "原画直连播放"
-                         : ".\(file.fileExtension) · VLC 内核原画播放")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            if current.files.count > 1 {
+                Button {
+                    if selectedFileIDs.contains(file.id) {
+                        selectedFileIDs.remove(file.id)
+                    } else {
+                        selectedFileIDs.insert(file.id)
+                    }
+                } label: {
+                    Image(systemName: selectedFileIDs
+                        .contains(file.id)
+                        ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selectedFileIDs
+                            .contains(file.id)
+                            ? Color.orange : Color.secondary)
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 8)
-                Text(file.sizeText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .accessibilityLabel(selectedFileIDs.contains(file.id)
+                    ? "取消选择" : "选择此文件")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            Button {
+                playbackRequest = PlaybackRequest(
+                    code: current.id, file: file)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.name)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Text(file.isPlayableByAVPlayer
+                                 ? "原画直连播放"
+                                 : ".\(file.fileExtension) · VLC 内核原画播放")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text(file.sizeText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    subtitleRows(file)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(GlassRowButtonStyle())
+            if current.files.count > 1 {
+                Button("移出") {
+                    requestMoveOut([file])
+                }
+                .buttonStyle(GlassCapsuleButtonStyle(
+                    kind: .normal, compact: true))
+            }
         }
-        .buttonStyle(.plain)
     }
 
     /// 网盘文件行下显示字幕原文件名：导入时同名匹配到的
@@ -732,10 +853,8 @@ struct DetailView: View {
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
-        // 与上方原文件名左对齐（14 边距 + 播放图标 + 间距）。
-        .padding(.leading, 50)
-        .padding(.trailing, 14)
-        .padding(.bottom, 10)
+        // 与上方原文件名左对齐（播放图标 + 间距）。
+        .padding(.leading, 34)
     }
 
     /// 主封面来源选择：刮削封面，或某个文件在 115 生成的封面。
@@ -775,7 +894,7 @@ struct DetailView: View {
             } label: {
                 HStack(spacing: 12) {
                     CachedImageView(
-                        code: current.code,
+                        code: current.id,
                         urlString: current.coverURL ?? current.posterURL,
                         cacheKey: current.coverURL != nil
                             ? current.mainCoverCacheKey
@@ -808,9 +927,8 @@ struct DetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(14)
                 .frame(maxWidth: .infinity)
-                .surfaceCard()
+                .glassRowLabel()
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleButtonStyle(scale: 0.99))
@@ -841,10 +959,8 @@ struct DetailView: View {
                         .font(.system(size: 15, weight: .semibold))
                     Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
                 .frame(maxWidth: .infinity)
-                .surfaceCard()
+                .glassRowLabel()
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleButtonStyle(scale: 0.99))
@@ -864,7 +980,7 @@ struct DetailView: View {
         guard !isReadingPan115Cover else { return }
         isReadingPan115Cover = true
         pan115CoverMessage = nil
-        let code = current.code
+        let code = current.id
         Task {
             do {
                 let outcome = try await store.backfillPan115Thumbs(
@@ -887,7 +1003,7 @@ struct DetailView: View {
             do {
                 pan115CoverMessage =
                     try await store.setPreferredPan115Cover(
-                        code: current.code, fileID: fileID)
+                        code: current.id, fileID: fileID)
             } catch {
                 coverErrorMessage = error.localizedDescription
             }
@@ -917,9 +1033,8 @@ struct DetailView: View {
                     .foregroundStyle(.secondary)
             }
             .foregroundStyle(Color.accentColor)
-            .padding(16)
             .frame(maxWidth: .infinity)
-            .surfaceCard()
+            .glassRowLabel()
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.99))
@@ -939,8 +1054,10 @@ struct FlowTags: View {
             ForEach(tags, id: \.self) { tag in
                 if let entriesByTag {
                     NavigationLink {
-                        EntryGridView(title: tag,
-                                      entries: entriesByTag[tag] ?? [])
+                        EntryGridView(
+                            title: tag,
+                            entries: entriesByTag[tag] ?? [],
+                            sortStorageKey: "tag:\(tag)")
                     } label: {
                         MetaCapsule(text: tag)
                     }
@@ -1064,9 +1181,8 @@ struct CoverPreviewView: View {
                                 .font(.system(size: 16,
                                               weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(.white.opacity(0.18),
-                                            in: Circle())
+                                .frame(width: 44, height: 44)
+                                .playerLiquidGlass(in: Circle())
                                 .contentShape(Circle())
                         }
                         .accessibilityLabel("关闭预览")

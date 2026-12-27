@@ -16,8 +16,8 @@ settings:
     # 登录需重新登录（媒体库缓存保留，见 AV115App.LoginReset200）。
     # bundle id 保持 com.av115.app 不变，可覆盖安装旧版不丢数据；
     # Info.plist 的版本字段引用下面两个变量，无需另改。
-    MARKETING_VERSION: "2.3.9"
-    CURRENT_PROJECT_VERSION: "239"
+    MARKETING_VERSION: "2.8.2"
+    CURRENT_PROJECT_VERSION: "282"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
   MediaPlayer:
@@ -55,7 +55,8 @@ targets:
         LSRequiresIPhoneOS: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UILaunchStoryboardName: ""
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         # 状态栏正常显示，仅播放页沉浸隐藏。VC-based
         # 必须 true，SwiftUI .statusBarHidden 才生效
         # （标准 SwiftUI 根 hosting 亦然）；播放页全屏
@@ -96,8 +97,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.av115.app
-        MARKETING_VERSION: "2.3.9"
-        CURRENT_PROJECT_VERSION: "239"
+        MARKETING_VERSION: "2.8.2"
+        CURRENT_PROJECT_VERSION: "282"
         PRODUCT_NAME: MediaPlayer
         # 模块名避开系统 MediaPlayer 框架（代码有 import MediaPlayer）。
         PRODUCT_MODULE_NAME: MediaLibraryApp

@@ -100,7 +100,7 @@ enum LoginReset200 {
 /// 同步渲染/加载，不挡数据、不卡启动；状态只在进程
 /// 首次创建时为 true，热切换回前台不重播。
 struct RootContainerView: View {
-    @State private var showSplash = true
+    @State private var showSplash = false
 
     var body: some View {
         ZStack {
@@ -116,42 +116,62 @@ struct RootContainerView: View {
     }
 }
 
-/// 开屏动画：Noir 紫→品红对角渐变满幅底，App 图标
-/// （104pt、圆角 23）+「Noir」白色字标居中，scale
-/// 0.92→1.0 伴随淡入（0.35s easeOut），停留约 0.25s，
-/// 整层淡出 0.3s，总时长约 0.9s。只动 transform/opacity，
-/// 不吃触摸、不挡主界面加载；减弱动态效果时只淡入淡出。
+/// 开屏动画：灵动岛展开铺满全屏。渐变块从灵动岛
+/// 尺寸/位置/R角出发，弹簧展开到全屏（四角与屏幕
+/// R角对齐），真实 App 图标模糊淡入变清晰，
+/// 「Noir」字标随之出现，停留后整层淡出进首页。
+/// 总时长约 1.1s，不太慢也不太快；不吃触摸、
+/// 不挡主界面加载。iPad 无灵动岛，从顶部中央
+/// 同尺寸展开。减弱动态效果时只淡入淡出。
 struct SplashView: View {
     let onFinished: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var logoScale: CGFloat = 0.92
+    @State private var expanded = UIDevice.current.userInterfaceIdiom == .pad
+    @State private var logoScale: CGFloat = 0.78
+    @State private var logoBlur: CGFloat = 10
     @State private var contentOpacity: Double = 0
     @State private var layerOpacity: Double = 1
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.416, green: 0, blue: 0.957),
-                    Color(red: 1, green: 0.078, blue: 0.576)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing)
-                .ignoresSafeArea()
-            VStack(spacing: 18) {
-                logo
-                Text("Noir")
-                    .font(.system(size: 34, weight: .bold,
-                                  design: .rounded))
-                    .foregroundStyle(.white)
+        GeometryReader { geo in
+            let full = geo.size
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            // 灵动岛尺寸约 126x37、R角约 18；屏幕R角
+            // iPhone 约 55、iPad 约 18，展开时插值对齐。
+            let w = expanded ? full.width + 2 : 126
+            let h = expanded ? full.height + 2 : 37
+            let r: CGFloat = expanded ? (isPad ? 18 : 55) : 18
+            ZStack {
+                Color(.systemBackground)
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [
+                            Color(red: 0.416, green: 0, blue: 0.957),
+                            Color(red: 1, green: 0.078, blue: 0.576)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing))
+                    .frame(width: w, height: h)
+                    .position(x: full.width / 2,
+                              y: expanded ? full.height / 2 : 32)
+                VStack(spacing: 18) {
+                    logo
+                        .scaleEffect(reduceMotion ? 1 : logoScale)
+                        .blur(radius: reduceMotion ? 0 : logoBlur)
+                    Text("Noir")
+                        .font(.system(size: 34, weight: .bold,
+                                      design: .rounded))
+                        .foregroundStyle(.primary)
+                }
+                .opacity(contentOpacity)
+                .position(x: full.width / 2,
+                          y: full.height / 2 - 30)
             }
-            .scaleEffect(reduceMotion ? 1 : logoScale)
-            .opacity(contentOpacity)
         }
+        .ignoresSafeArea()
         .opacity(layerOpacity)
         .allowsHitTesting(false)
-        .environment(\.colorScheme, .dark)
         .statusBarHidden(false)
         .persistentSystemOverlays(.automatic)
         .task {
@@ -159,11 +179,6 @@ struct SplashView: View {
         }
     }
 
-    /// 真实 App 图标图：SplashIcon.imageset 的
-    /// icon-1024.png 由 scripts/generate_icon.py 与桌面
-    /// 图标同一脚本、同一图构建时生成（见 project.yml
-    /// preBuildScripts）。图标原图是满幅方图，按系统
-    /// 图标圆角裁切显示。
     private var logo: some View {
         Image("SplashIcon")
             .resizable()
@@ -175,31 +190,41 @@ struct SplashView: View {
 
     private func play() async {
         if reduceMotion {
-            // 减弱动态效果：只淡入、停留、淡出，无缩放。
+            expanded = true
             withAnimation(.easeOut(duration: 0.3)) {
                 contentOpacity = 1
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.3)) {
+            withAnimation(.easeInOut(duration: 0.35)) {
                 layerOpacity = 0
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
             onFinished()
             return
         }
-        withAnimation(.easeOut(duration: 0.35)) {
+        // 先停在灵动岛尺寸，等系统打开动画过去，
+        // 再弹簧展开铺满，图标模糊淡入变清晰。
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.spring(response: 0.62,
+                              dampingFraction: 0.88)) {
+            expanded = true
+        }
+        try? await Task.sleep(nanoseconds: 260_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.45)) {
             logoScale = 1
+            logoBlur = 0
             contentOpacity = 1
         }
-        // 入场 0.35s + 停留约 0.25s。
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        try? await Task.sleep(nanoseconds: 520_000_000)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeIn(duration: 0.3)) {
+        withAnimation(.easeInOut(duration: 0.38)) {
             layerOpacity = 0
         }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        try? await Task.sleep(nanoseconds: 380_000_000)
         guard !Task.isCancelled else { return }
         onFinished()
     }
