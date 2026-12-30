@@ -777,7 +777,7 @@ enum StillImageLoader {
         else { return nil }
         // 后台预解码，滑动时不再边滑边解码卡顿；
         // preparingForDisplay 保持原图质量不降采样。
-        let image = raw.byPreparingForDisplay() ?? raw
+        let image = await raw.byPreparingForDisplay() ?? raw
         let cost = Int(image.size.width * image.size.height * 4)
         cache.setObject(image, forKey: urlString as NSString, cost: cost)
         return image
