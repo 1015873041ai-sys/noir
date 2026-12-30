@@ -98,3 +98,4 @@ Noir 是一款为 115 网盘打造的 iOS 媒体库软件。它把网盘里的�
 - 不要改备份兼容名 `KinoBackup`、`.kinobackup`、`com.av115.kinobackup`：改了旧备份包就导入不了。
 - 不要改产品名 `MediaPlayer` 和模块名 `MediaLibraryApp`：模块名是为了避开系统 MediaPlayer 框架，改回去会冲突。
 - 升级安装用同签名覆盖安装，不要先删旧 App，删了本地片库数据就没了。重要数据先在 App 里导出备份包。
+
