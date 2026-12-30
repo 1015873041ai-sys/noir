@@ -78,7 +78,6 @@ struct PlayerView: View {
     @AppStorage("subtitlePositionValue")
     private var subtitlePositionValue = 0.5
     @State private var showSubtitleImporter = false
-    @State private var subtitleSearching = false
     @State private var scrubFraction: Double?
     @State private var scrubClearTask: Task<Void, Never>?
     @State private var indicator: Indicator?
@@ -886,28 +885,6 @@ struct PlayerView: View {
                 }
             }
             Button {
-                searchSubtitleOnline()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                    Text(subtitleSearching ? "正在搜索字幕…" : "搜索字幕")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 16)
-                .frame(minHeight: 54)
-                .background(Color.white.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 14,
-                                                 style: .continuous))
-                .contentShape(RoundedRectangle(
-                    cornerRadius: 14, style: .continuous))
-                .padding(.horizontal, 8)
-            }
-            .buttonStyle(PressScaleButtonStyle(scale: 0.99))
-            .disabled(subtitleSearching)
-            Button {
                 showSubtitleImporter = true
             } label: {
                 HStack(spacing: 8) {
@@ -937,27 +914,6 @@ struct PlayerView: View {
         }
     }
 
-
-    /// 搜索字幕（2.8.3）：按番号在线搜中文，搜到直接挂载。
-    private func searchSubtitleOnline() {
-        guard !subtitleSearching else { return }
-        subtitleSearching = true
-        let code = store.entry(code: currentRequest.code)?.code
-            ?? currentRequest.code
-        Task { @MainActor in
-            if let found = await SubtitleSearcher.search(code: code) {
-                let subtitle = ExternalSubtitle(
-                    id: "online-\(code)", name: found.name,
-                    pickcode: nil, localData: found.data)
-                await engine.mountExternalSubtitle(
-                    subtitle, store: store)
-            } else {
-                engine.subtitleNote =
-                    "没搜到 \(code) 的中文字幕，可手动导入字幕文件。"
-            }
-            subtitleSearching = false
-        }
-    }
 
     /// 字幕设置（图 4）：大小分段、位置滑杆、时间偏移、
     /// 恢复默认。大小/位置持久化，偏移仅当前视频。

@@ -1,8 +1,11 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 2.8.3 新增：剧照 / 片商 / 关注新作 / 115离线 / 字幕搜索
-// 只加功能，不改 2.8.2 原有逻辑。不刮头像、不刮女优资料。
+// MARK: - 2.8.3/2.8.4 新增：剧照 / 片商 / 关注新作 / 115离线
+// 2.8.4 修复：剧照渠道拼法与占位图、片商官网标与手动确认、
+// 关注新作 JavDB 演员页、115 状态分清、删字幕搜索。
+// 硬规矩：刮不到不显示绝不瞎加；刮到的必须和番号对上；
+// 片商没手动全量刮削确认不进分类，不许自己同步。
 
 struct FollowedNewRelease: Codable, Identifiable, Hashable {
     var actress: String
@@ -41,31 +44,59 @@ enum StudioBrand {
         let hash = studio.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         return palettes[abs(hash) % palettes.count]
     }
-    /// 官方站 favicon/logo 候选（缓存由 AsyncImage 系统缓存承担，
-    /// 加载失败自动回退品牌色渐变，不显示破图）。
+    /// 官网标：日文名（库里 maker 实际写法）+ 英文名映射到
+    /// 片商官网 logo/icon png（不用 favicon.ico，AsyncImage
+    /// 解不了）。加载失败回退品牌色渐变，不显示破图。
     static func logoURL(for studio: String) -> URL? {
-        let map: [String: String] = [
-            "Prestige": "https://www.prestige-av.com/favicon.ico",
-            "S1": "https://www.s1s1s1.com/favicon.ico",
-            "Moodyz": "https://www.moodyz.com/favicon.ico",
-            "IdeaPocket": "https://www.ideapocket.com/favicon.ico",
-            "Attackers": "https://www.attackers.net/favicon.ico",
-            "Madonna": "https://www.madonna-av.com/favicon.ico",
-            "Faleno": "https://faleno.jp/favicon.ico",
-            "Kawaii": "https://www.kawaiikawaii.jp/favicon.ico"
+        let map: [(keys: [String], url: String)] = [
+            (["プレステージ", "Prestige"],
+             "https://www.prestige-av.com/apple-touch-icon.png"),
+            (["エスワン", "S1 NO.1", "S1"],
+             "https://www.s1s1s1.com/apple-touch-icon.png"),
+            (["ムーディーズ", "Moodyz", "MOODYZ"],
+             "https://www.moodyz.com/apple-touch-icon.png"),
+            (["アイデアポケット", "IdeaPocket", "IDEAPOCKET"],
+             "https://www.ideapocket.com/apple-touch-icon.png"),
+            (["アタッカーズ", "Attackers"],
+             "https://www.attackers.net/apple-touch-icon.png"),
+            (["マドンナ", "Madonna"],
+             "https://www.madonna-av.com/apple-touch-icon.png"),
+            (["ファレノ", "Faleno", "FALENO"],
+             "https://faleno.jp/top/wp-content/uploads/2019/01/favicon.png"),
+            (["kawaii", "カワイイ"],
+             "https://www.kawaiikawaii.jp/apple-touch-icon.png"),
+            (["エムズビデオ", "M's Video"],
+             "https://www.mv-group.jp/apple-touch-icon.png"),
+            (["ワンズファクトリー", "Wanz Factory"],
+             "https://www.wanz-factory.com/apple-touch-icon.png"),
+            (["ダスッ", "Das!"],
+             "https://www.dasdas.jp/apple-touch-icon.png"),
+            (["本中", "Honnaka"],
+             "https://www.honnaka.jp/apple-touch-icon.png"),
+            (["溜池ゴロー", "Tameike"],
+             "https://www.tameike-goro.jp/apple-touch-icon.png"),
+            (["MGStage", "エムジーステージ"],
+             "https://www.mgstage.com/apple-touch-icon.png"),
+            (["DUGA", "デュガ"],
+             "https://duga.jp/apple-touch-icon.png"),
         ]
-        for (key, value) in map
-        where studio.localizedCaseInsensitiveContains(key) {
-            return URL(string: value)
+        for item in map where item.keys.contains(where: {
+            studio.localizedCaseInsensitiveContains($0)
+        }) {
+            return URL(string: item.url)
         }
         return nil
     }
 }
 
 extension LibraryStore {
+    /// 片商分类只统计用户手动全量刮削确认过的条目
+    /// （studioConfirmed），旧 maker 不直接进分类。
     var studioGroups: [(value: String, entries: [LibraryEntry])] {
         var dict: [String: [LibraryEntry]] = [:]
         for entry in visibleEntries {
+            guard entry.metadata?.studioConfirmed == true
+            else { continue }
             let maker = (entry.metadata?.maker ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !maker.isEmpty else { continue }
@@ -96,8 +127,8 @@ extension LibraryStore {
     }
 
     /// 全量刮削（所选）：只刮剧照和片商，刮完按片商归类。
-    /// 真实进度（progressText 逐部更新），取消走 cancelWork
-    /// 的 isScraping 标志检查。手动封面字段不触碰。
+    /// 刮不到剧照不瞎加（清掉旧占位图）；片商只有正规
+    /// 渠道确认到才标 studioConfirmed 进分类。
     func scrapeStillsAndStudio(entryIDs: Set<String>) {
         guard !isScanning, !isScraping else { return }
         let ids = Array(entryIDs)
@@ -125,15 +156,36 @@ extension LibraryStore {
                             tags: [], rating: nil, detailURL: nil,
                             scrapedAt: Date(),
                             stillURLs: result.stills,
-                            stillSource: result.source)
+                            stillSource: result.source,
+                            studioConfirmed: result.maker != nil
+                                ? true : nil,
+                            studioSource: result.makerSource)
                     } else {
                         if let stills = result.stills, !stills.isEmpty {
                             entries[index].metadata?.stillURLs = stills
                             entries[index].metadata?.stillSource =
                                 result.source
+                        } else {
+                            // 刮不到不显示：清掉旧占位/失效图，
+                            // 不拿白图凑数。
+                            let old = entries[index].metadata?
+                                .stillURLs ?? []
+                            let real = old.filter {
+                                !$0.contains("now_printing")
+                            }
+                            entries[index].metadata?.stillURLs =
+                                real.isEmpty ? nil : real
+                            if real.isEmpty {
+                                entries[index].metadata?
+                                    .stillSource = nil
+                            }
                         }
                         if let maker = result.maker, !maker.isEmpty {
                             entries[index].metadata?.maker = maker
+                            entries[index].metadata?
+                                .studioConfirmed = true
+                            entries[index].metadata?
+                                .studioSource = result.makerSource
                         }
                     }
                     if !(result.stills ?? []).isEmpty { stillOK += 1 }
@@ -151,7 +203,7 @@ extension LibraryStore {
     }
 
     /// 批量 JavDB 刮削（所选）：走原 scrapeOne，只更新元数据，
-    /// 手动封面/手动归类字段在条目层，不被覆盖。
+    /// 手动封面/手动归类/剧照/片商确认不被覆盖。
     func batchJavDBScrape(entryIDs: Set<String>) {
         guard !isScanning, !isScraping else { return }
         let ids = Array(entryIDs)
@@ -170,12 +222,17 @@ extension LibraryStore {
                 if let fresh = try? await scrapeOne(
                     code: entry.code, downloadCovers: false),
                    let index = entryIndex(identityOrCode: id) {
-                    let oldStills = entries[index].metadata?.stillURLs
-                    let oldSource = entries[index].metadata?.stillSource
+                    let old = entries[index].metadata
                     var merged = fresh
                     if (merged.stillURLs ?? []).isEmpty {
-                        merged.stillURLs = oldStills
-                        merged.stillSource = oldSource
+                        merged.stillURLs = old?.stillURLs
+                        merged.stillSource = old?.stillSource
+                    }
+                    if merged.studioConfirmed != true,
+                       old?.studioConfirmed == true {
+                        merged.maker = old?.maker ?? merged.maker
+                        merged.studioConfirmed = true
+                        merged.studioSource = old?.studioSource
                     }
                     entries[index].metadata = merged
                     entries[index].state = .success
@@ -191,176 +248,580 @@ extension LibraryStore {
     }
 }
 
-// MARK: - 剧照/片商多渠道刮削
+// MARK: - 不跟重定向的会话（302 = 无图，占位图绝不存）
 
-enum StillScraper {
-    struct Result {
-        var stills: [String]?
-        var source: String?
-        var maker: String?
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
+}
 
-    /// 依次：DMM 官方图 → JavDB 详情页 → JavBus → r18.dev/FANZA
-    /// 补片商。优先大图；全失败如实返回空。
-    static func scrape(code: String) async -> Result {
-        var maker: String?
-        // DMM/FANZA 官方剧照（jp-1…jp-10 大图规律，先验第一张）
-        if let cid = FallbackScrapers.contentID(from: code) {
-            let first = "https://pics.dmm.co.jp/digital/video/"
-                + "\(cid)/\(cid)jp-1.jpg"
-            if await urlExists(first) {
-                let stills = (1...10).map {
-                    "https://pics.dmm.co.jp/digital/video/"
-                        + "\(cid)/\(cid)jp-\($0).jpg"
-                }
-                maker = await makerFromFallback(code: code)
-                return Result(stills: stills, source: "DMM",
-                              maker: maker)
-            }
-        }
-        // JavDB / JavBus 页面图片
-        for (name, urlString) in [
-            ("JavDB", "https://javdb.com/search?q="
-                + (code.addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? code)),
-            ("JavBus", "https://www.javbus.com/"
-                + code.uppercased())
-        ] {
-            if let html = await fetchHTML(urlString) {
-                let images = extractImages(html)
-                    .filter { $0.contains("sample") || $0.contains("still")
-                        || $0.contains("/samples/") }
-                if !images.isEmpty {
-                    maker = await makerFromFallback(code: code)
-                    return Result(stills: Array(images.prefix(20)),
-                                  source: name, maker: maker)
-                }
-            }
-        }
-        maker = await makerFromFallback(code: code)
-        return Result(stills: nil, source: nil, maker: maker)
-    }
+enum StillHTTP {
+    static let noRedirectSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        return URLSession(configuration: config,
+                          delegate: NoRedirectDelegate(),
+                          delegateQueue: nil)
+    }()
+    static let userAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+        + "Version/17.0 Mobile/15E148 Safari/604.1"
 
-    private static func makerFromFallback(code: String) async -> String? {
-        for source in FallbackSource.allCases
-        where source.applies(to: code) {
-            if let meta = try? await source.scrape(code: code),
-               let maker = meta.maker, !maker.isEmpty {
-                return maker
-            }
-        }
-        return nil
-    }
-
-    static func urlExists(_ urlString: String) async -> Bool {
-        guard let url = URL(string: urlString) else { return false }
+    /// 真图判定：200 且是图片类型且不跳占位图。
+    static func imageExists(_ urlString: String,
+                            referer: String? = nil) async -> Bool {
+        guard let url = URL(string: urlString),
+              !urlString.contains("now_printing")
+        else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 10
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        guard let (_, response) = try? await URLSession.shared
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+        guard let (_, response) = try? await noRedirectSession
             .data(for: request),
               let http = response as? HTTPURLResponse
         else { return false }
-        return http.statusCode == 200
+        let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+        return http.statusCode == 200 && type.contains("image")
     }
 
-    static func fetchHTML(_ urlString: String) async -> String? {
+    static func fetchHTML(_ urlString: String,
+                          referer: String? = nil,
+                          cookie: String? = nil) async -> String? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-            forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7",
+                         forHTTPHeaderField: "Accept-Language")
+        if let referer {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+        if let cookie {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
         guard let (data, response) = try? await URLSession.shared
             .data(for: request),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200
         else { return nil }
         return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .shiftJIS)
+    }
+}
+
+// MARK: - 剧照/片商多渠道刮削（正规官网/售卖渠道优先）
+
+enum StillScraper {
+    struct Result {
+        var stills: [String]?
+        var source: String?
+        var maker: String?
+        var makerSource: String?
     }
 
-    static func extractImages(_ html: String) -> [String] {
-        var results: [String] = []
-        let pattern = #"https?://[^\s"'<>]+\.(?:jpg|jpeg|png|webp)"#
-        if let regex = try? NSRegularExpression(
-            pattern: pattern, options: [.caseInsensitive]) {
-            let range = NSRange(html.startIndex..., in: html)
-            for match in regex.matches(in: html, range: range) {
-                if let r = Range(match.range, in: html) {
-                    let url = String(html[r])
-                    if !results.contains(url) { results.append(url) }
+    /// 渠道顺序：DMM/FANZA 官方图 → MGStage 官网 → DUGA
+    /// 正规售卖 → Prestige 官网 → JavDB 详情页 → JavBus。
+    /// 每条都校验番号对上才采用；全失败如实返回空。
+    static func scrape(code: String) async -> Result {
+        var maker: String?
+        var makerSource: String?
+
+        // 1) DMM 官方剧照：cid 两种变体都试，逐张验真图。
+        if let stills = await dmmStills(code: code), !stills.isEmpty {
+            let m = await officialMaker(code: code)
+            return Result(stills: stills, source: "DMM",
+                          maker: m?.name, makerSource: m?.source)
+        }
+        // 2) MGStage 官网
+        if let r = await mgstage(code: code) {
+            return r
+        }
+        // 3) DUGA 正规售卖渠道
+        if let r = await duga(code: code) {
+            return r
+        }
+        // 4) JavDB 详情页 sample 图
+        if let stills = await javdbStills(code: code),
+           !stills.isEmpty {
+            let m = await officialMaker(code: code)
+            return Result(stills: stills, source: "JavDB",
+                          maker: m?.name, makerSource: m?.source)
+        }
+        // 5) JavBus 详情页 sample 图（相对路径补全）
+        if let stills = await javbusStills(code: code),
+           !stills.isEmpty {
+            let m = await officialMaker(code: code)
+            return Result(stills: stills, source: "JavBus",
+                          maker: m?.name, makerSource: m?.source)
+        }
+        let m = await officialMaker(code: code)
+        maker = m?.name
+        makerSource = m?.source
+        return Result(stills: nil, source: nil,
+                      maker: maker, makerSource: makerSource)
+    }
+
+    /// DMM：cid 与 1+cid 两种拼法，jp-1 验真后逐张验，
+    /// 有几张存几张，302 占位绝不存。
+    private static func dmmStills(code: String) async -> [String]? {
+        guard let cid = FallbackScrapers.contentID(from: code)
+        else { return nil }
+        for variant in [cid, "1" + cid] {
+            let first = "https://pics.dmm.co.jp/digital/video/"
+                + "\(variant)/\(variant)jp-1.jpg"
+            guard await StillHTTP.imageExists(
+                first, referer: "https://www.dmm.co.jp/")
+            else { continue }
+            var stills = [first]
+            for n in 2...12 {
+                let url = "https://pics.dmm.co.jp/digital/video/"
+                    + "\(variant)/\(variant)jp-\(n).jpg"
+                if await StillHTTP.imageExists(
+                    url, referer: "https://www.dmm.co.jp/") {
+                    stills.append(url)
+                } else {
+                    break
                 }
+            }
+            return stills
+        }
+        return nil
+    }
+
+    /// MGStage 官网商品页：页面含番号才采用，图 URL 须含
+    /// 番号（去连字符小写）防串图。
+    private static func mgstage(code: String) async -> Result? {
+        let url = "https://www.mgstage.com/product/product_detail/"
+            + "\(code)/"
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://www.mgstage.com/",
+            cookie: "adc=1"),
+              pageContainsCode(html, code: code)
+        else { return nil }
+        let token = code.lowercased()
+            .replacingOccurrences(of: "-", with: "")
+        let images = extractImages(html, base: "https://www.mgstage.com")
+            .filter {
+                $0.lowercased().replacingOccurrences(
+                    of: "-", with: "").contains(token)
+                    && ($0.contains("sample") || $0.contains("cap")
+                        || $0.contains("image"))
+            }
+        let maker = makerFromPage(html) ?? "MGStage"
+        if images.isEmpty {
+            return Result(stills: nil, source: nil,
+                          maker: maker, makerSource: "MGStage 官网")
+        }
+        return Result(stills: Array(images.prefix(20)),
+                      source: "MGStage 官网",
+                      maker: maker, makerSource: "MGStage 官网")
+    }
+
+    /// DUGA：站内搜索番号，进含番号的商品页抓图。
+    private static func duga(code: String) async -> Result? {
+        let search = "https://duga.jp/search/=/q=\(code)/"
+        guard let html = await StillHTTP.fetchHTML(
+            search, referer: "https://duga.jp/")
+        else { return nil }
+        // 找 href 含番号的商品链接
+        let anchors = JavDBScraper.regexMatches(
+            pattern: #"<a[^>]+href="([^"]+)"[^>]*>"#, in: html)
+        var detail: String?
+        for a in anchors where a.count > 1 {
+            if pageContainsCode(a[1], code: code),
+               let abs = absolute(a[1], base: "https://duga.jp") {
+                detail = abs
+                break
+            }
+        }
+        guard let detail,
+              let page = await StillHTTP.fetchHTML(
+                detail, referer: search),
+              pageContainsCode(page, code: code)
+        else { return nil }
+        let token = code.lowercased()
+            .replacingOccurrences(of: "-", with: "")
+        let images = extractImages(page, base: "https://duga.jp")
+            .filter {
+                $0.lowercased().replacingOccurrences(
+                    of: "-", with: "").contains(token)
+            }
+        let maker = makerFromPage(page)
+        if images.isEmpty && maker == nil { return nil }
+        return Result(stills: images.isEmpty
+                        ? nil : Array(images.prefix(20)),
+                      source: images.isEmpty ? nil : "DUGA",
+                      maker: maker,
+                      makerSource: maker == nil ? nil : "DUGA")
+    }
+
+    /// JavDB：搜索进详情页（番号精确匹配），抓 sample 图。
+    private static func javdbStills(code: String) async -> [String]? {
+        let q = code.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? code
+        guard let search = await StillHTTP.fetchHTML(
+            "https://javdb.com/search?q=\(q)&f=all",
+            referer: "https://javdb.com/"),
+              let path = JavDBScraper.findDetailPath(
+                in: search, code: code),
+              let html = await StillHTTP.fetchHTML(
+                "https://javdb.com" + path,
+                referer: "https://javdb.com/"),
+              pageContainsCode(html, code: code)
+        else { return nil }
+        let images = extractImages(html, base: "https://javdb.com")
+            .filter {
+                $0.contains("sample") || $0.contains("/samples/")
+                    || $0.contains("preview")
+            }
+        return images.isEmpty ? nil : Array(images.prefix(20))
+    }
+
+    /// JavBus：详情页識別碼校验，sample-box 图相对路径补全。
+    private static func javbusStills(code: String) async -> [String]? {
+        for variant in [code,
+                        code.replacingOccurrences(of: "-", with: "_")] {
+            let url = "https://www.javbus.com/\(variant)"
+            guard let html = await StillHTTP.fetchHTML(
+                url, referer: "https://www.javbus.com/",
+                cookie: "existmag=all"),
+                  pageContainsCode(html, code: code)
+            else { continue }
+            let images = extractImages(
+                html, base: "https://www.javbus.com")
+                .filter {
+                    $0.contains("sample") || $0.contains("/pics/")
+                }
+                .filter { !$0.contains("/cover/") }
+            if !images.isEmpty {
+                return Array(images.prefix(20))
+            }
+        }
+        return nil
+    }
+
+    /// 片商只认正规渠道：FANZA/DMM、MGStage、Prestige
+    /// 官网、R18.dev（FANZA 目录）。不认聚合站片商。
+    private static func officialMaker(code: String)
+        async -> (name: String, source: String)? {
+        let officials: [FallbackSource] = [
+            .fanza, .mgstage, .prestige, .r18dev
+        ]
+        for source in officials where source.applies(to: code) {
+            if let meta = try? await source.scrape(code: code),
+               CodeExtractor.normalizeKey(meta.code)
+                == CodeExtractor.normalizeKey(code),
+               let maker = meta.maker, !maker.isEmpty {
+                return (maker, source.displayName)
+            }
+        }
+        return nil
+    }
+
+    private static func makerFromPage(_ html: String) -> String? {
+        for label in ["メーカー", "レーベル", "制作商", "片商"] {
+            let pattern = "\(label)[:：]?\\s*</t[hd]>\\s*<td[^>]*>"
+                + "(?:<a[^>]*>)?([^<]{1,40})"
+            if let raw = JavDBScraper.firstCapture(
+                pattern: pattern, in: html) {
+                let text = JavDBScraper.stripTags(raw)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { return text }
+            }
+        }
+        return nil
+    }
+
+    static func pageContainsCode(_ text: String,
+                                 code: String) -> Bool {
+        let key = CodeExtractor.normalizeKey(code)
+        let flat = text.uppercased()
+            .filter { $0.isLetter || $0.isNumber }
+        return flat.contains(key)
+    }
+
+    static func absolute(_ raw: String, base: String) -> String? {
+        let cleaned = raw.replacingOccurrences(of: "&amp;",
+                                               with: "&")
+        if cleaned.hasPrefix("http") { return cleaned }
+        if cleaned.hasPrefix("//") { return "https:" + cleaned }
+        if cleaned.hasPrefix("/") { return base + cleaned }
+        return base + "/" + cleaned
+    }
+
+    /// 提取图片 URL（含相对路径），去重保序。
+    static func extractImages(_ html: String,
+                              base: String) -> [String] {
+        var results: [String] = []
+        let pattern = #"(?:src|href|data-src)="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)""#
+        let matches = JavDBScraper.regexMatches(
+            pattern: pattern, in: html,
+            options: [.caseInsensitive])
+        for m in matches where m.count > 1 {
+            if let abs = absolute(m[1], base: base),
+               !abs.contains("now_printing"),
+               !results.contains(abs) {
+                results.append(abs)
             }
         }
         return results
     }
 }
 
-// MARK: - 关注新作刷新
+// MARK: - 关注新作刷新（JavDB 演员页 + DMM）
 
 enum FollowedReleaseRefresher {
-    /// 从 JavDB 搜索页查关注演员作品，库里没有的番号记为新作。
-    /// 查不到/网络不通如实抛错，不假装成功。
+    /// 只搜库里没有的。JavDB：演员搜索 → 演员页作品列表
+    /// （带封面/日期）；DMM 站内搜演员名补漏。
+    /// 全失败抛真实原因，不假装成功。
     static func refresh(actresses: [String],
                         knownCodes: Set<String>)
         async throws -> [FollowedNewRelease] {
         var found: [FollowedNewRelease] = []
+        var reasons: [String] = []
         var anySuccess = false
         for actress in actresses {
-            let query = actress.addingPercentEncoding(
-                withAllowedCharacters: .urlQueryAllowed) ?? actress
-            guard let html = await StillScraper.fetchHTML(
-                "https://javdb.com/search?q=\(query)&f=actor")
-            else { continue }
-            anySuccess = true
-            let codes = extractCodes(html)
-            for code in codes
-            where !knownCodes.contains(
-                CodeExtractor.normalizeKey(code)) {
-                found.append(FollowedNewRelease(
-                    actress: actress, code: code,
-                    title: code, coverURL: nil,
-                    releaseDate: nil, maker: nil,
-                    source: "JavDB", foundAt: Date()))
+            var got: [FollowedNewRelease] = []
+            var errors: [String] = []
+            do {
+                got = try await javdbActressWorks(
+                    actress: actress, knownCodes: knownCodes)
+                anySuccess = true
+            } catch {
+                errors.append(error.localizedDescription)
             }
-        }
-        if !anySuccess && !actresses.isEmpty {
-            throw NSError(domain: "Noir283", code: 1, userInfo: [
-                NSLocalizedDescriptionKey:
-                    "查不到新作：JavDB 连不上，请开 VPN 后再刷新"])
-        }
-        // 按番号去重
-        var seen = Set<String>()
-        return found.filter { seen.insert($0.id).inserted }
-    }
-
-    private static func extractCodes(_ html: String) -> [String] {
-        var codes: [String] = []
-        let pattern = #"\b[A-Z]{2,6}-\d{2,5}\b"#
-        if let regex = try? NSRegularExpression(pattern: pattern) {
-            let range = NSRange(html.startIndex..., in: html)
-            for match in regex.matches(in: html, range: range) {
-                if let r = Range(match.range, in: html) {
-                    let code = String(html[r])
-                    if !codes.contains(code) { codes.append(code) }
+            if got.isEmpty {
+                let dmm = await dmmWorks(
+                    actress: actress, knownCodes: knownCodes)
+                if !dmm.isEmpty {
+                    got = dmm
+                    anySuccess = true
                 }
             }
+            if got.isEmpty && !errors.isEmpty {
+                reasons.append("\(actress)："
+                               + errors.joined(separator: "；"))
+            }
+            found.append(contentsOf: got)
         }
-        return Array(codes.prefix(30))
+        if !anySuccess && !actresses.isEmpty {
+            throw NSError(domain: "Noir284", code: 1, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "刷新失败：" + reasons.joined(separator: "。")
+                    + "。请确认 VPN 已开后重试"])
+        }
+        var seen = Set<String>()
+        return found
+            .filter { seen.insert($0.id).inserted }
+            .sorted {
+                ($0.releaseDate ?? "") > ($1.releaseDate ?? "")
+            }
+    }
+
+    private static func javdbActressWorks(
+        actress: String, knownCodes: Set<String>)
+        async throws -> [FollowedNewRelease] {
+        let q = actress.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? actress
+        guard let search = await StillHTTP.fetchHTML(
+            "https://javdb.com/search?q=\(q)&f=actor",
+            referer: "https://javdb.com/")
+        else {
+            throw NSError(domain: "Noir284", code: 2, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "JavDB 连不上（可能被墙或需登录）"])
+        }
+        // 演员页链接 /actors/xxxx，链接文本含演员名优先
+        let anchors = JavDBScraper.regexMatches(
+            pattern: #"<a[^>]+href="(/actors/[^"]+)"[^>]*>(.*?)</a>"#,
+            in: search, options: [.dotMatchesLineSeparators])
+        var actorPath: String?
+        for a in anchors where a.count > 2 {
+            let text = JavDBScraper.stripTags(a[2])
+            if text.contains(actress) {
+                actorPath = a[1]
+                break
+            }
+        }
+        if actorPath == nil { actorPath = anchors.first?[1] }
+        var pages: [String] = []
+        if let actorPath,
+           let page = await StillHTTP.fetchHTML(
+            "https://javdb.com" + actorPath,
+            referer: "https://javdb.com/") {
+            pages.append(page)
+        }
+        // 演员页拿不到时退回全站搜演员名（作品列表页）
+        if pages.isEmpty {
+            if let page = await StillHTTP.fetchHTML(
+                "https://javdb.com/search?q=\(q)&f=all",
+                referer: "https://javdb.com/") {
+                pages.append(page)
+            }
+        }
+        guard !pages.isEmpty else {
+            throw NSError(domain: "Noir284", code: 3, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "JavDB 没找到演员页（可能需登录）"])
+        }
+        var results: [FollowedNewRelease] = []
+        for page in pages {
+            results.append(contentsOf: parseJavDBBoxes(
+                page, actress: actress, knownCodes: knownCodes))
+        }
+        return results
+    }
+
+    /// 解析 JavDB 作品格：番号/标题/封面/日期，只留库里没有的。
+    private static func parseJavDBBoxes(
+        _ html: String, actress: String,
+        knownCodes: Set<String>) -> [FollowedNewRelease] {
+        var results: [FollowedNewRelease] = []
+        let pattern = #"<a[^>]+class="[^"]*box[^"]*"[^>]+href="(/v/[^"]+)"[^>]*>(.*?)</a>"#
+        let boxes = JavDBScraper.regexMatches(
+            pattern: pattern, in: html,
+            options: [.dotMatchesLineSeparators])
+        for box in boxes where box.count > 2 {
+            let inner = box[2]
+            guard let codeRaw = JavDBScraper.firstCapture(
+                pattern: #"\b([A-Z]{2,6}-\d{2,5})\b"#, in: inner)
+            else { continue }
+            let code = codeRaw.uppercased()
+            guard !knownCodes.contains(
+                CodeExtractor.normalizeKey(code)) else { continue }
+            let title = JavDBScraper.firstCapture(
+                pattern: #"<div[^>]+class="[^"]*video-title[^"]*"[^>]*>(.*?)</div>"#,
+                in: inner, options: [.dotMatchesLineSeparators])
+                .map { JavDBScraper.stripTags($0) } ?? code
+            let cover = JavDBScraper.firstCapture(
+                pattern: #"<img[^>]+src="([^"]+)""#, in: inner)
+                .flatMap {
+                    StillScraper.absolute(
+                        $0, base: "https://javdb.com")
+                }
+            let date = JavDBScraper.firstCapture(
+                pattern: #"(\d{4}-\d{2}-\d{2})"#, in: inner)
+            results.append(FollowedNewRelease(
+                actress: actress, code: code, title: title,
+                coverURL: cover, releaseDate: date, maker: nil,
+                source: "JavDB", foundAt: Date()))
+        }
+        return results
+    }
+
+    /// DMM 站内搜演员名：商品链接 cid 转回番号，
+    /// 只留库里没有的。
+    private static func dmmWorks(
+        actress: String, knownCodes: Set<String>)
+        async -> [FollowedNewRelease] {
+        let q = actress.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? actress
+        let url = "https://www.dmm.co.jp/search/=/searchstr=\(q)/"
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://www.dmm.co.jp/",
+            cookie: "age_check_done=1; ckcy=1")
+        else { return [] }
+        var results: [FollowedNewRelease] = []
+        let cids = JavDBScraper.regexMatches(
+            pattern: #"cid=1?([a-z]{2,6})(\d{5})"#, in: html,
+            options: [.caseInsensitive])
+        for m in cids where m.count > 2 {
+            let prefix = m[1].uppercased()
+            let number = Int(m[2]) ?? 0
+            let code = "\(prefix)-\(number)"
+            guard number > 0,
+                  !knownCodes.contains(
+                    CodeExtractor.normalizeKey(code)),
+                  !results.contains(where: { $0.code == code })
+            else { continue }
+            results.append(FollowedNewRelease(
+                actress: actress, code: code, title: code,
+                coverURL: "https://pics.dmm.co.jp/digital/video/"
+                    + "\(m[1].lowercased())\(m[2])/"
+                    + "\(m[1].lowercased())\(m[2])pl.jpg",
+                releaseDate: nil, maker: nil,
+                source: "DMM", foundAt: Date()))
+        }
+        return Array(results.prefix(30))
     }
 }
 
-// MARK: - 115 离线添加
+// MARK: - 115 离线添加（状态分清）
 
 enum Pan115Offline {
-    /// 用现有登录 cookie 调 115 离线接口。成功/失败都如实返回。
+    /// 清洗链接：拆多行、大小写不敏感、磁力 hash 规范化
+    /// （base32 转 hex）。返回可提交链接列表。
+    static func cleanedLinks(_ raw: String) -> [String] {
+        raw.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(
+                in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { normalize($0) }
+    }
+
+    static func normalize(_ link: String) -> String {
+        let lower = link.lowercased()
+        if lower.hasPrefix("magnet:") {
+            // 提取 btih hash
+            if let hash = JavDBScraper.firstCapture(
+                pattern: #"btih:([A-Za-z0-9]+)"#, in: link) {
+                var hex = hash
+                if hash.count == 32, let decoded = base32ToHex(hash) {
+                    hex = decoded
+                }
+                return "magnet:?xt=urn:btih:\(hex.lowercased())"
+            }
+            return "magnet:" + String(link.dropFirst(7))
+        }
+        if lower.hasPrefix("ed2k://") {
+            return "ed2k://" + String(link.dropFirst(7))
+        }
+        return link
+    }
+
+    private static func base32ToHex(_ text: String) -> String? {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var bits = 0
+        var value = 0
+        var bytes: [UInt8] = []
+        for ch in text.uppercased() {
+            guard let idx = alphabet.firstIndex(of: ch)
+            else { return nil }
+            value = (value << 5) | idx
+            bits += 5
+            if bits >= 8 {
+                bytes.append(UInt8((value >> (bits - 8)) & 0xFF))
+                bits -= 8
+            }
+        }
+        guard bytes.count == 20 else { return nil }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
     static func addTask(link: String, cookie: String) async -> String {
-        let trimmed = link.trimmingCharacters(
-            in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("magnet:")
-                || trimmed.hasPrefix("ed2k://")
-                || trimmed.hasPrefix("http")
+        let links = cleanedLinks(link)
+        guard !links.isEmpty else { return "没粘贴链接" }
+        var messages: [String] = []
+        for item in links {
+            messages.append(await addOne(link: item, cookie: cookie))
+        }
+        return messages.joined(separator: "\n")
+    }
+
+    private static func addOne(link: String,
+                               cookie: String) async -> String {
+        let lower = link.lowercased()
+        guard lower.hasPrefix("magnet:")
+                || lower.hasPrefix("ed2k://")
+                || lower.hasPrefix("http")
         else { return "链接格式不对，只支持磁力、ed2k 和 http 链接" }
         guard !cookie.isEmpty else {
             return "还没登录 115，先登录再添加"
@@ -374,9 +835,12 @@ enum Pan115Offline {
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         request.setValue("application/x-www-form-urlencoded",
                          forHTTPHeaderField: "Content-Type")
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        let encoded = trimmed.addingPercentEncoding(
-            withAllowedCharacters: .alphanumerics) ?? trimmed
+        request.setValue(StillHTTP.userAgent,
+                         forHTTPHeaderField: "User-Agent")
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = link.addingPercentEncoding(
+            withAllowedCharacters: allowed) ?? link
         request.httpBody = "url=\(encoded)".data(using: .utf8)
         do {
             let (data, response) = try await URLSession.shared
@@ -387,74 +851,159 @@ enum Pan115Offline {
                 return "115 返回错误（\(http.statusCode)），"
                     + "可能登录过期或被风控，请在 115 里确认"
             }
-            if text.contains("\"state\":true")
-                || text.contains("\"state\": true") {
-                let code = CodeExtractor.extract(from: trimmed)
-                return "已同步到 115 离线添加"
-                    + (code.map { "（识别番号 \($0)）" } ?? "")
+            let code = CodeExtractor.extract(from: link)
+            let codeText = code.map { "（识别番号 \($0)）" } ?? ""
+            // 解析 JSON 分原因
+            var state: Bool?
+            var errorMsg = ""
+            if let obj = try? JSONSerialization.jsonObject(
+                with: data) as? [String: Any] {
+                state = obj["state"] as? Bool
+                errorMsg = (obj["error_msg"] as? String)
+                    ?? (obj["msg"] as? String)
+                    ?? (obj["message"] as? String) ?? ""
             }
-            if text.contains("登录") || text.contains("login") {
-                return "115 登录已过期，重新登录后再试"
+            if state == true {
+                let status = await taskStatus(
+                    link: link, cookie: cookie)
+                return "添加成功\(codeText)，\(status)"
             }
-            return "115 没确认添加成功，返回："
-                + String(text.prefix(120))
+            let msg = errorMsg.isEmpty ? text : errorMsg
+            if msg.contains("已存在") || msg.contains("重复")
+                || msg.lowercased().contains("exist") {
+                let status = await taskStatus(
+                    link: link, cookie: cookie)
+                return "115 里已有这个任务\(codeText)，\(status)"
+            }
+            if msg.contains("配额") || msg.contains("上限")
+                || msg.contains("quota") {
+                return "添加失败：115 离线配额用完了\(codeText)"
+            }
+            if msg.contains("登录") || msg.lowercased()
+                .contains("login") {
+                return "添加失败：115 登录已过期，重新登录后再试"
+            }
+            if msg.contains("频繁") || msg.contains("风控")
+                || msg.contains("验证") {
+                return "添加失败：115 风控拦截，稍后再试\(codeText)"
+            }
+            return "添加失败：115 返回「"
+                + String(msg.prefix(80)) + "」\(codeText)"
         } catch {
             return "添加失败：\(error.localizedDescription)"
         }
     }
+
+    /// 查离线任务列表匹配 hash/文件名，分清下载中/失败。
+    private static func taskStatus(link: String,
+                                   cookie: String) async -> String {
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard let url = URL(string:
+            "https://115.com/web/lixian/?ct=lixian"
+            + "&ac=task_lists&page=1")
+        else { return "下载状态去 115 离线列表看" }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(StillHTTP.userAgent,
+                         forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared
+            .data(for: request),
+              let obj = try? JSONSerialization.jsonObject(
+                with: data) as? [String: Any]
+        else { return "下载状态去 115 离线列表看" }
+        let tasks = (obj["tasks"] as? [[String: Any]])
+            ?? (obj["data"] as? [[String: Any]]) ?? []
+        let hash = JavDBScraper.firstCapture(
+            pattern: #"btih:([A-Za-z0-9]+)"#, in: link)?
+            .lowercased()
+        for task in tasks {
+            let taskHash = ((task["info_hash"] as? String)
+                ?? (task["hash"] as? String) ?? "").lowercased()
+            let name = (task["name"] as? String) ?? ""
+            let matched = (hash != nil && taskHash == hash)
+                || (!name.isEmpty && link.contains(name))
+            guard matched else { continue }
+            let percent = (task["percent_done"] as? NSNumber)?
+                .doubleValue
+                ?? Double(task["percent_done"] as? String ?? "")
+                ?? 0
+            let status = (task["status"] as? NSNumber)?.intValue
+                ?? Int(task["status"] as? String ?? "") ?? 0
+            if percent >= 100 || status == 2 {
+                return "已下载完成"
+            }
+            if status < 0 {
+                return "115 下载失败（没资源/没种子），"
+                    + "换个链接试试"
+            }
+            return "115 下载中（\(Int(percent))%）"
+        }
+        return "已进 115 离线列表，下载状态在 115 里看"
+    }
 }
 
-// MARK: - 字幕搜索
+// MARK: - 剧照图片（带 Referer，防盗链）
 
-enum SubtitleSearcher {
-    struct Found {
-        var name: String
-        var data: Data
+struct StillImageView: View {
+    let urlString: String
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Color.gray.opacity(0.2)
+                    .overlay { ProgressView() }
+            }
+        }
+        .task(id: urlString) {
+            image = await StillImageLoader.load(urlString)
+        }
     }
-    /// OpenSubtitles 旧版 REST 按番号搜中文，下载挂载。
-    /// 搜不到返回 nil，调用方如实提示。
-    static func search(code: String) async -> Found? {
-        let query = code.lowercased()
-        guard let url = URL(string:
-            "https://rest.opensubtitles.org/search/query-\(query)"
-            + "/sublanguageid-chi") else { return nil }
+}
+
+enum StillImageLoader {
+    private static let cache = NSCache<NSString, UIImage>()
+    static func load(_ urlString: String) async -> UIImage? {
+        if let hit = cache.object(forKey: urlString as NSString) {
+            return hit
+        }
+        guard let url = URL(string: urlString),
+              !urlString.contains("now_printing")
+        else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("TemporaryUserAgent",
+        request.setValue(StillHTTP.userAgent,
                          forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared
-            .data(for: request),
+        if let host = url.host {
+            request.setValue("https://\(host)/",
+                             forHTTPHeaderField: "Referer")
+        }
+        guard let (data, response) = try? await StillHTTP
+            .noRedirectSession.data(for: request),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200,
-              let list = try? JSONSerialization.jsonObject(
-                with: data) as? [[String: Any]],
-              let first = list.first,
-              let download = first["SubDownloadLink"] as? String,
-              let downloadURL = URL(string: download),
-              let (gzData, _) = try? await URLSession.shared
-                .data(from: downloadURL)
+              let image = UIImage(data: data)
         else { return nil }
-        let name = (first["SubFileName"] as? String)
-            ?? "\(code).srt"
-        // 下载多为 gzip；解不开就把原始数据交给解析器试，
-        // 解析失败播放器会如实提示未挂载。
-        let plain = gunzip(gzData) ?? gzData
-        return Found(name: name, data: plain)
-    }
-
-    private static func gunzip(_ data: Data) -> Data? {
-        // 无第三方库时用系统解压不可用，返回 nil 走原始数据。
-        nil
+        cache.setObject(image, forKey: urlString as NSString)
+        return image
     }
 }
 
-// MARK: - 视图：剧照横排
+// MARK: - 视图：剧照横排（完整显示不裁切）
 
 struct StillsRowView: View {
     let entry: LibraryEntry
-    @State private var selected: String?
+    @State private var selectedIndex: Int?
+    private var stills: [String] {
+        (entry.metadata?.stillURLs ?? [])
+            .filter { !$0.contains("now_printing") }
+    }
     var body: some View {
-        if let stills = entry.metadata?.stillURLs, !stills.isEmpty {
+        if !stills.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("剧照").font(.headline)
@@ -464,43 +1013,89 @@ struct StillsRowView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
-                        ForEach(stills, id: \.self) { urlString in
-                            AsyncImage(url: URL(string: urlString)) {
-                                phase in
-                                if let image = phase.image {
-                                    image.resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                } else {
-                                    Color.gray.opacity(0.2)
+                        ForEach(Array(stills.enumerated()),
+                                id: \.offset) { index, urlString in
+                            StillImageView(urlString: urlString)
+                                .frame(width: 280, height: 180)
+                                .background(Color.gray.opacity(0.12))
+                                .cornerRadius(10)
+                                .onTapGesture {
+                                    selectedIndex = index
                                 }
-                            }
-                            .frame(width: 160, height: 90)
-                            .clipped()
-                            .cornerRadius(10)
-                            .onTapGesture { selected = urlString }
                         }
                     }
                 }
             }
-            .sheet(item: Binding(
-                get: { selected.map { StillItem(url: $0) } },
-                set: { selected = $0?.url })) { item in
-                AsyncImage(url: URL(string: item.url)) { phase in
-                    if let image = phase.image {
-                        image.resizable()
-                            .aspectRatio(contentMode: .fit)
-                    } else {
-                        ProgressView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black)
+            .fullScreenCover(item: Binding(
+                get: { selectedIndex.map { StillPage(index: $0) } },
+                set: { selectedIndex = $0?.index })) { page in
+                StillPagerView(stills: stills,
+                               startIndex: page.index)
             }
         }
     }
-    private struct StillItem: Identifiable {
-        var url: String
-        var id: String { url }
+    private struct StillPage: Identifiable {
+        var index: Int
+        var id: Int { index }
+    }
+}
+
+/// 大图：左右滑动分页 + 捏合/双击放大。
+struct StillPagerView: View {
+    let stills: [String]
+    @State private var index: Int
+    @Environment(\.dismiss) private var dismiss
+    init(stills: [String], startIndex: Int) {
+        self.stills = stills
+        _index = State(initialValue: startIndex)
+    }
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $index) {
+                ForEach(Array(stills.enumerated()),
+                        id: \.offset) { i, urlString in
+                    ZoomableStillView(urlString: urlString)
+                        .tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .automatic))
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding()
+        }
+    }
+}
+
+struct ZoomableStillView: View {
+    let urlString: String
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    var body: some View {
+        StillImageView(urlString: urlString)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scaleEffect(scale)
+            .gesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        scale = min(max(lastScale * value, 1), 5)
+                    }
+                    .onEnded { _ in
+                        lastScale = scale
+                        if scale <= 1 { scale = 1; lastScale = 1 }
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation {
+                    scale = scale > 1 ? 1 : 2.5
+                    lastScale = scale
+                }
+            }
     }
 }
 
@@ -547,7 +1142,10 @@ struct StudioRowView: View {
                     if let image = phase.image {
                         image.resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 56, height: 56)
+                            .padding(6)
+                            .background(Color.white.opacity(0.92))
+                            .cornerRadius(12)
                             .padding(10)
                             .frame(maxWidth: .infinity,
                                    maxHeight: .infinity,
@@ -577,7 +1175,21 @@ struct StudioListView: View {
                               entries: group.entries,
                               sortStorageKey: "studio-\(group.value)")
             } label: {
-                HStack {
+                HStack(spacing: 10) {
+                    if let logo = StudioBrand.logoURL(
+                        for: group.value) {
+                        AsyncImage(url: logo) { phase in
+                            if let image = phase.image {
+                                image.resizable()
+                                    .aspectRatio(contentMode: .fit)
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.92))
+                        .cornerRadius(8)
+                    }
                     Text(group.value)
                     Spacer()
                     Text("\(group.entries.count) 部")
@@ -615,7 +1227,7 @@ struct FollowedReleasesView: View {
                     }
                 }
             }
-            Section("新作") {
+            Section("新作（库里没有的）") {
                 if releases.isEmpty {
                     Text("暂无新作，开 VPN 点下面刷新")
                         .foregroundStyle(.secondary)
@@ -668,8 +1280,7 @@ struct FollowedReleasesView: View {
                     Text(message).font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("来源：JavDB / DMM / 片商官网等渠道，"
-                     + "开 VPN 刷新更准")
+                Text("来源：JavDB 演员页 / DMM，开 VPN 刷新更准")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -689,7 +1300,7 @@ struct FollowedReleasesView: View {
                 releases = found
                 FollowedReleaseStore.save(found)
                 message = found.isEmpty
-                    ? "刷新完成，暂无新作"
+                    ? "刷新完成，库里没有的新作暂无"
                     : "刷新完成，发现 \(found.count) 部新作"
             } catch {
                 message = error.localizedDescription

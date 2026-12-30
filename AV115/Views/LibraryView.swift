@@ -1413,7 +1413,7 @@ struct EntryGridView: View {
                     showMovePicker = true
                 }
                 selectionPillButton(
-                    title: "演员归类",
+                    title: "归类",
                     systemImage: "person.crop.circle",
                     disabled: selectedCodes.isEmpty) {
                     // 切女优页选演员；本页勾选与多选状态
