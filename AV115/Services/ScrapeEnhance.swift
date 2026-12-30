@@ -422,8 +422,8 @@ extension LibraryStore {
                         code: entry.code,
                         forceCoverDownload: !protectCover,
                         downloadCovers: !protectCover,
-                        coverOnlyBetter: true,
-                        coverCacheKey: id)
+                        coverCacheKey: id,
+                        coverOnlyBetter: true)
                     if let index = entryIndex(identityOrCode: id) {
                         var merged = fresh
                         if protectCover,
@@ -581,8 +581,8 @@ extension LibraryStore {
                         if let fresh = try? await scrapeOne(
                             code: code,
                             downloadCovers: !protect,
-                            coverOnlyBetter: true,
-                            coverCacheKey: entry.id),
+                            coverCacheKey: entry.id,
+                            coverOnlyBetter: true),
                            let index = entryIndex(
                                identityOrCode: entry.id),
                            var metadata = entries[index].metadata {

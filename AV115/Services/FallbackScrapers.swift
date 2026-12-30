@@ -210,7 +210,7 @@ enum FallbackScrapers {
             scrapedAt: Date(),
             source: source,
             coverReferer: detailURL,
-            stillURLs: extractStills(html: html, base: base))
+            stillURLs: extractStills(html: html, base: "https://www.javbus.com"))
     }
 
     /// 剧照提取：页面里 sample/jp-/ps- 类图片，限20张去重。
