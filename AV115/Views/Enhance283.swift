@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 2.8.6：按番号分类分流多渠道（学 Peach 规律自写），删关注新作，115离线保留
+// MARK: - 2.8.9：厂商标签一次解决（已有 maker 直接显示+并行短超时刮削）
 // 2.8.4 的 MGStage/DUGA/JavBus/JavDB 剧照渠道已彻底撤掉
 // （串片、不高清、全归 MGStage）。
 // 硬规矩：刮不到不显示绝不瞎加；刮到的必须和番号对上；
