@@ -114,29 +114,6 @@ struct LibraryView: View {
             .accessibilityLabel("随机播放")
             Spacer()
             NavigationLink {
-                FollowedReleasesView()
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .liquidGlass(in: Circle())
-                    let newCount = FollowedReleaseStore.load().count
-                    if newCount > 0 {
-                        Text("\(newCount)")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.red, in: Capsule())
-                    }
-                }
-                .contentShape(Circle())
-            }
-            .buttonStyle(PressScaleButtonStyle())
-            .accessibilityLabel("关注新作")
-            NavigationLink {
                 // 搜索结果跟随首页排序（与识别影片行/内页
                 // 同一绑定），搜索页不设自己的排序。
                 SearchView(embedded: true,

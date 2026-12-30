@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 2.8.3/2.8.4 新增：剧照 / 片商 / 关注新作 / 115离线
-// 2.8.4 修复：剧照渠道拼法与占位图、片商官网标与手动确认、
-// 关注新作 JavDB 演员页、115 状态分清、删字幕搜索。
+// MARK: - 2.8.5：剧照/片商只走 DMM，删关注新作，115离线保留
+// 2.8.4 的 MGStage/DUGA/JavBus/JavDB 剧照渠道已彻底撤掉
+// （串片、不高清、全归 MGStage）。
 // 硬规矩：刮不到不显示绝不瞎加；刮到的必须和番号对上；
 // 片商没手动全量刮削确认不进分类，不许自己同步。
 
@@ -75,10 +75,6 @@ enum StudioBrand {
              "https://www.honnaka.jp/apple-touch-icon.png"),
             (["溜池ゴロー", "Tameike"],
              "https://www.tameike-goro.jp/apple-touch-icon.png"),
-            (["MGStage", "エムジーステージ"],
-             "https://www.mgstage.com/apple-touch-icon.png"),
-            (["DUGA", "デュガ"],
-             "https://duga.jp/apple-touch-icon.png"),
         ]
         for item in map where item.keys.contains(where: {
             studio.localizedCaseInsensitiveContains($0)
@@ -106,26 +102,6 @@ extension LibraryStore {
             .sorted { $0.entries.count > $1.entries.count }
     }
 
-    var followedActresses: [String] {
-        actressProfiles.values
-            .filter { $0.isFollowed == true }
-            .map { $0.name }
-            .sorted()
-    }
-
-    func isFollowed(_ name: String) -> Bool {
-        actressProfiles[name]?.isFollowed == true
-    }
-
-    func toggleFollow(_ name: String) {
-        var profile = actressProfiles[name]
-            ?? ActressProfile(name: name)
-        profile.isFollowed = !(profile.isFollowed == true)
-        profile.updatedAt = Date()
-        actressProfiles[name] = profile
-        saveCache()
-    }
-
     /// 全量刮削（所选）：只刮剧照和片商，刮完按片商归类。
     /// 刮不到剧照不瞎加（清掉旧占位图）；片商只有正规
     /// 渠道确认到才标 studioConfirmed 进分类。
@@ -139,6 +115,7 @@ extension LibraryStore {
             var done = 0
             var stillOK = 0
             var studioOK = 0
+            var missed: [String] = []
             for id in ids {
                 if !isScraping { break }
                 guard let entry = entry(code: id) else {
@@ -188,7 +165,11 @@ extension LibraryStore {
                                 .studioSource = result.makerSource
                         }
                     }
-                    if !(result.stills ?? []).isEmpty { stillOK += 1 }
+                    if !(result.stills ?? []).isEmpty {
+                        stillOK += 1
+                    } else {
+                        missed.append(entry.code)
+                    }
                     if !(result.maker ?? "").isEmpty { studioOK += 1 }
                 }
                 done += 1
@@ -197,8 +178,11 @@ extension LibraryStore {
             }
             saveCache()
             isScraping = false
-            progressText = "全量刮削完成：处理 \(done) 部，"
-                + "剧照 \(stillOK) 部，片商 \(studioOK) 部"
+            progressText = "全量刮削完成：成功 \(stillOK)/\(done) 部，"
+                + "片商 \(studioOK) 部"
+                + (missed.isEmpty ? ""
+                   : "；没刮到："
+                     + missed.joined(separator: "、"))
         }
     }
 
@@ -327,46 +311,16 @@ enum StillScraper {
         var makerSource: String?
     }
 
-    /// 渠道顺序：DMM/FANZA 官方图 → MGStage 官网 → DUGA
-    /// 正规售卖 → Prestige 官网 → JavDB 详情页 → JavBus。
-    /// 每条都校验番号对上才采用；全失败如实返回空。
+    /// 只走 DMM：剧照 DMM 官方图，片商 FANZA/DMM 目录。
+    /// 番号对上才采用；刮不到如实返回空，不显示不瞎加。
     static func scrape(code: String) async -> Result {
-        var maker: String?
-        var makerSource: String?
-
-        // 1) DMM 官方剧照：cid 两种变体都试，逐张验真图。
-        if let stills = await dmmStills(code: code), !stills.isEmpty {
-            let m = await officialMaker(code: code)
-            return Result(stills: stills, source: "DMM",
-                          maker: m?.name, makerSource: m?.source)
-        }
-        // 2) MGStage 官网
-        if let r = await mgstage(code: code) {
-            return r
-        }
-        // 3) DUGA 正规售卖渠道
-        if let r = await duga(code: code) {
-            return r
-        }
-        // 4) JavDB 详情页 sample 图
-        if let stills = await javdbStills(code: code),
-           !stills.isEmpty {
-            let m = await officialMaker(code: code)
-            return Result(stills: stills, source: "JavDB",
-                          maker: m?.name, makerSource: m?.source)
-        }
-        // 5) JavBus 详情页 sample 图（相对路径补全）
-        if let stills = await javbusStills(code: code),
-           !stills.isEmpty {
-            let m = await officialMaker(code: code)
-            return Result(stills: stills, source: "JavBus",
-                          maker: m?.name, makerSource: m?.source)
-        }
+        let stills = await dmmStills(code: code)
         let m = await officialMaker(code: code)
-        maker = m?.name
-        makerSource = m?.source
-        return Result(stills: nil, source: nil,
-                      maker: maker, makerSource: makerSource)
+        return Result(stills: (stills?.isEmpty == false)
+                        ? stills : nil,
+                      source: (stills?.isEmpty == false)
+                        ? "DMM" : nil,
+                      maker: m?.name, makerSource: m?.source)
     }
 
     /// DMM：cid 与 1+cid 两种拼法，jp-1 验真后逐张验，
@@ -396,125 +350,10 @@ enum StillScraper {
         return nil
     }
 
-    /// MGStage 官网商品页：页面含番号才采用，图 URL 须含
-    /// 番号（去连字符小写）防串图。
-    private static func mgstage(code: String) async -> Result? {
-        let url = "https://www.mgstage.com/product/product_detail/"
-            + "\(code)/"
-        guard let html = await StillHTTP.fetchHTML(
-            url, referer: "https://www.mgstage.com/",
-            cookie: "adc=1"),
-              pageContainsCode(html, code: code)
-        else { return nil }
-        let token = code.lowercased()
-            .replacingOccurrences(of: "-", with: "")
-        let images = extractImages(html, base: "https://www.mgstage.com")
-            .filter {
-                $0.lowercased().replacingOccurrences(
-                    of: "-", with: "").contains(token)
-                    && ($0.contains("sample") || $0.contains("cap")
-                        || $0.contains("image"))
-            }
-        let maker = makerFromPage(html) ?? "MGStage"
-        if images.isEmpty {
-            return Result(stills: nil, source: nil,
-                          maker: maker, makerSource: "MGStage 官网")
-        }
-        return Result(stills: Array(images.prefix(20)),
-                      source: "MGStage 官网",
-                      maker: maker, makerSource: "MGStage 官网")
-    }
-
-    /// DUGA：站内搜索番号，进含番号的商品页抓图。
-    private static func duga(code: String) async -> Result? {
-        let search = "https://duga.jp/search/=/q=\(code)/"
-        guard let html = await StillHTTP.fetchHTML(
-            search, referer: "https://duga.jp/")
-        else { return nil }
-        // 找 href 含番号的商品链接
-        let anchors = JavDBScraper.regexMatches(
-            pattern: #"<a[^>]+href="([^"]+)"[^>]*>"#, in: html)
-        var detail: String?
-        for a in anchors where a.count > 1 {
-            if pageContainsCode(a[1], code: code),
-               let abs = absolute(a[1], base: "https://duga.jp") {
-                detail = abs
-                break
-            }
-        }
-        guard let detail,
-              let page = await StillHTTP.fetchHTML(
-                detail, referer: search),
-              pageContainsCode(page, code: code)
-        else { return nil }
-        let token = code.lowercased()
-            .replacingOccurrences(of: "-", with: "")
-        let images = extractImages(page, base: "https://duga.jp")
-            .filter {
-                $0.lowercased().replacingOccurrences(
-                    of: "-", with: "").contains(token)
-            }
-        let maker = makerFromPage(page)
-        if images.isEmpty && maker == nil { return nil }
-        return Result(stills: images.isEmpty
-                        ? nil : Array(images.prefix(20)),
-                      source: images.isEmpty ? nil : "DUGA",
-                      maker: maker,
-                      makerSource: maker == nil ? nil : "DUGA")
-    }
-
-    /// JavDB：搜索进详情页（番号精确匹配），抓 sample 图。
-    private static func javdbStills(code: String) async -> [String]? {
-        let q = code.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? code
-        guard let search = await StillHTTP.fetchHTML(
-            "https://javdb.com/search?q=\(q)&f=all",
-            referer: "https://javdb.com/"),
-              let path = JavDBScraper.findDetailPath(
-                in: search, code: code),
-              let html = await StillHTTP.fetchHTML(
-                "https://javdb.com" + path,
-                referer: "https://javdb.com/"),
-              pageContainsCode(html, code: code)
-        else { return nil }
-        let images = extractImages(html, base: "https://javdb.com")
-            .filter {
-                $0.contains("sample") || $0.contains("/samples/")
-                    || $0.contains("preview")
-            }
-        return images.isEmpty ? nil : Array(images.prefix(20))
-    }
-
-    /// JavBus：详情页識別碼校验，sample-box 图相对路径补全。
-    private static func javbusStills(code: String) async -> [String]? {
-        for variant in [code,
-                        code.replacingOccurrences(of: "-", with: "_")] {
-            let url = "https://www.javbus.com/\(variant)"
-            guard let html = await StillHTTP.fetchHTML(
-                url, referer: "https://www.javbus.com/",
-                cookie: "existmag=all"),
-                  pageContainsCode(html, code: code)
-            else { continue }
-            let images = extractImages(
-                html, base: "https://www.javbus.com")
-                .filter {
-                    $0.contains("sample") || $0.contains("/pics/")
-                }
-                .filter { !$0.contains("/cover/") }
-            if !images.isEmpty {
-                return Array(images.prefix(20))
-            }
-        }
-        return nil
-    }
-
-    /// 片商只认正规渠道：FANZA/DMM、MGStage、Prestige
-    /// 官网、R18.dev（FANZA 目录）。不认聚合站片商。
+    /// 片商只走 DMM：FANZA/DMM 目录确认才算。
     private static func officialMaker(code: String)
         async -> (name: String, source: String)? {
-        let officials: [FallbackSource] = [
-            .fanza, .mgstage, .prestige, .r18dev
-        ]
+        let officials: [FallbackSource] = [.fanza]
         for source in officials where source.applies(to: code) {
             if let meta = try? await source.scrape(code: code),
                CodeExtractor.normalizeKey(meta.code)
@@ -573,184 +412,6 @@ enum StillScraper {
             }
         }
         return results
-    }
-}
-
-// MARK: - 关注新作刷新（JavDB 演员页 + DMM）
-
-enum FollowedReleaseRefresher {
-    /// 只搜库里没有的。JavDB：演员搜索 → 演员页作品列表
-    /// （带封面/日期）；DMM 站内搜演员名补漏。
-    /// 全失败抛真实原因，不假装成功。
-    static func refresh(actresses: [String],
-                        knownCodes: Set<String>)
-        async throws -> [FollowedNewRelease] {
-        var found: [FollowedNewRelease] = []
-        var reasons: [String] = []
-        var anySuccess = false
-        for actress in actresses {
-            var got: [FollowedNewRelease] = []
-            var errors: [String] = []
-            do {
-                got = try await javdbActressWorks(
-                    actress: actress, knownCodes: knownCodes)
-                anySuccess = true
-            } catch {
-                errors.append(error.localizedDescription)
-            }
-            if got.isEmpty {
-                let dmm = await dmmWorks(
-                    actress: actress, knownCodes: knownCodes)
-                if !dmm.isEmpty {
-                    got = dmm
-                    anySuccess = true
-                }
-            }
-            if got.isEmpty && !errors.isEmpty {
-                reasons.append("\(actress)："
-                               + errors.joined(separator: "；"))
-            }
-            found.append(contentsOf: got)
-        }
-        if !anySuccess && !actresses.isEmpty {
-            throw NSError(domain: "Noir284", code: 1, userInfo: [
-                NSLocalizedDescriptionKey:
-                    "刷新失败：" + reasons.joined(separator: "。")
-                    + "。请确认 VPN 已开后重试"])
-        }
-        var seen = Set<String>()
-        return found
-            .filter { seen.insert($0.id).inserted }
-            .sorted {
-                ($0.releaseDate ?? "") > ($1.releaseDate ?? "")
-            }
-    }
-
-    private static func javdbActressWorks(
-        actress: String, knownCodes: Set<String>)
-        async throws -> [FollowedNewRelease] {
-        let q = actress.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? actress
-        guard let search = await StillHTTP.fetchHTML(
-            "https://javdb.com/search?q=\(q)&f=actor",
-            referer: "https://javdb.com/")
-        else {
-            throw NSError(domain: "Noir284", code: 2, userInfo: [
-                NSLocalizedDescriptionKey:
-                    "JavDB 连不上（可能被墙或需登录）"])
-        }
-        // 演员页链接 /actors/xxxx，链接文本含演员名优先
-        let anchors = JavDBScraper.regexMatches(
-            pattern: #"<a[^>]+href="(/actors/[^"]+)"[^>]*>(.*?)</a>"#,
-            in: search, options: [.dotMatchesLineSeparators])
-        var actorPath: String?
-        for a in anchors where a.count > 2 {
-            let text = JavDBScraper.stripTags(a[2])
-            if text.contains(actress) {
-                actorPath = a[1]
-                break
-            }
-        }
-        if actorPath == nil { actorPath = anchors.first?[1] }
-        var pages: [String] = []
-        if let actorPath,
-           let page = await StillHTTP.fetchHTML(
-            "https://javdb.com" + actorPath,
-            referer: "https://javdb.com/") {
-            pages.append(page)
-        }
-        // 演员页拿不到时退回全站搜演员名（作品列表页）
-        if pages.isEmpty {
-            if let page = await StillHTTP.fetchHTML(
-                "https://javdb.com/search?q=\(q)&f=all",
-                referer: "https://javdb.com/") {
-                pages.append(page)
-            }
-        }
-        guard !pages.isEmpty else {
-            throw NSError(domain: "Noir284", code: 3, userInfo: [
-                NSLocalizedDescriptionKey:
-                    "JavDB 没找到演员页（可能需登录）"])
-        }
-        var results: [FollowedNewRelease] = []
-        for page in pages {
-            results.append(contentsOf: parseJavDBBoxes(
-                page, actress: actress, knownCodes: knownCodes))
-        }
-        return results
-    }
-
-    /// 解析 JavDB 作品格：番号/标题/封面/日期，只留库里没有的。
-    private static func parseJavDBBoxes(
-        _ html: String, actress: String,
-        knownCodes: Set<String>) -> [FollowedNewRelease] {
-        var results: [FollowedNewRelease] = []
-        let pattern = #"<a[^>]+class="[^"]*box[^"]*"[^>]+href="(/v/[^"]+)"[^>]*>(.*?)</a>"#
-        let boxes = JavDBScraper.regexMatches(
-            pattern: pattern, in: html,
-            options: [.dotMatchesLineSeparators])
-        for box in boxes where box.count > 2 {
-            let inner = box[2]
-            guard let codeRaw = JavDBScraper.firstCapture(
-                pattern: #"\b([A-Z]{2,6}-\d{2,5})\b"#, in: inner)
-            else { continue }
-            let code = codeRaw.uppercased()
-            guard !knownCodes.contains(
-                CodeExtractor.normalizeKey(code)) else { continue }
-            let title = JavDBScraper.firstCapture(
-                pattern: #"<div[^>]+class="[^"]*video-title[^"]*"[^>]*>(.*?)</div>"#,
-                in: inner, options: [.dotMatchesLineSeparators])
-                .map { JavDBScraper.stripTags($0) } ?? code
-            let cover = JavDBScraper.firstCapture(
-                pattern: #"<img[^>]+src="([^"]+)""#, in: inner)
-                .flatMap {
-                    StillScraper.absolute(
-                        $0, base: "https://javdb.com")
-                }
-            let date = JavDBScraper.firstCapture(
-                pattern: #"(\d{4}-\d{2}-\d{2})"#, in: inner)
-            results.append(FollowedNewRelease(
-                actress: actress, code: code, title: title,
-                coverURL: cover, releaseDate: date, maker: nil,
-                source: "JavDB", foundAt: Date()))
-        }
-        return results
-    }
-
-    /// DMM 站内搜演员名：商品链接 cid 转回番号，
-    /// 只留库里没有的。
-    private static func dmmWorks(
-        actress: String, knownCodes: Set<String>)
-        async -> [FollowedNewRelease] {
-        let q = actress.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? actress
-        let url = "https://www.dmm.co.jp/search/=/searchstr=\(q)/"
-        guard let html = await StillHTTP.fetchHTML(
-            url, referer: "https://www.dmm.co.jp/",
-            cookie: "age_check_done=1; ckcy=1")
-        else { return [] }
-        var results: [FollowedNewRelease] = []
-        let cids = JavDBScraper.regexMatches(
-            pattern: #"cid=1?([a-z]{2,6})(\d{5})"#, in: html,
-            options: [.caseInsensitive])
-        for m in cids where m.count > 2 {
-            let prefix = m[1].uppercased()
-            let number = Int(m[2]) ?? 0
-            let code = "\(prefix)-\(number)"
-            guard number > 0,
-                  !knownCodes.contains(
-                    CodeExtractor.normalizeKey(code)),
-                  !results.contains(where: { $0.code == code })
-            else { continue }
-            results.append(FollowedNewRelease(
-                actress: actress, code: code, title: code,
-                coverURL: "https://pics.dmm.co.jp/digital/video/"
-                    + "\(m[1].lowercased())\(m[2])/"
-                    + "\(m[1].lowercased())\(m[2])pl.jpg",
-                releaseDate: nil, maker: nil,
-                source: "DMM", foundAt: Date()))
-        }
-        return Array(results.prefix(30))
     }
 }
 
@@ -1044,6 +705,7 @@ struct StillsRowView: View {
 struct StillPagerView: View {
     let stills: [String]
     @State private var index: Int
+    @State private var dragOffset: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     init(stills: [String], startIndex: Int) {
         self.stills = stills
@@ -1060,6 +722,29 @@ struct StillPagerView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .automatic))
+            .offset(y: dragOffset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        // 只接竖直下滑，横滑切图不受影响
+                        if value.translation.height > 0,
+                           abs(value.translation.height)
+                            > abs(value.translation.width) {
+                            dragOffset = value.translation.height
+                        }
+                    }
+                    .onEnded { value in
+                        if value.translation.height > 110 {
+                            dismiss()
+                        } else {
+                            withAnimation(.spring()) {
+                                dragOffset = 0
+                            }
+                        }
+                    }
+            )
+            .onAppear { preload(around: index) }
+            .onChange(of: index) { preload(around: $0) }
             Button {
                 dismiss()
             } label: {
@@ -1068,6 +753,13 @@ struct StillPagerView: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
             .padding()
+        }
+    }
+    /// 预加载相邻图，左右滑动跟手不卡。
+    private func preload(around i: Int) {
+        for j in [i - 1, i + 1] where stills.indices.contains(j) {
+            let url = stills[j]
+            Task { _ = await StillImageLoader.load(url) }
         }
     }
 }
@@ -1198,147 +890,6 @@ struct StudioListView: View {
             }
         }
         .navigationTitle("片商")
-    }
-}
-
-// MARK: - 视图：关注新作（🔔二级页）
-
-struct FollowedReleasesView: View {
-    @EnvironmentObject private var store: LibraryStore
-    @State private var releases: [FollowedNewRelease] =
-        FollowedReleaseStore.load()
-    @State private var refreshing = false
-    @State private var message = ""
-    var body: some View {
-        List {
-            Section("我关注的（\(store.followedActresses.count) 位）") {
-                if store.followedActresses.isEmpty {
-                    Text("还没关注演员，去演员详情页点「关注」")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(store.followedActresses, id: \.self) { name in
-                    HStack {
-                        Text(name)
-                        Spacer()
-                        Button("取消关注", role: .destructive) {
-                            store.toggleFollow(name)
-                        }
-                        .font(.caption)
-                    }
-                }
-            }
-            Section("新作（库里没有的）") {
-                if releases.isEmpty {
-                    Text("暂无新作，开 VPN 点下面刷新")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(releases) { release in
-                    NavigationLink {
-                        FollowedReleaseDetailView(release: release)
-                    } label: {
-                        HStack(spacing: 10) {
-                            AsyncImage(
-                                url: release.coverURL.flatMap {
-                                    URL(string: $0)
-                                }) { phase in
-                                if let image = phase.image {
-                                    image.resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                } else {
-                                    Color.gray.opacity(0.2)
-                                }
-                            }
-                            .frame(width: 44, height: 62)
-                            .clipped().cornerRadius(6)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(release.code).font(.headline)
-                                Text("\(release.actress) 新作")
-                                    .font(.subheadline)
-                                Text([release.releaseDate,
-                                      release.maker]
-                                    .compactMap { $0 }
-                                    .joined(separator: " · "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            Section {
-                Button {
-                    refresh()
-                } label: {
-                    HStack {
-                        if refreshing { ProgressView() }
-                        Text(refreshing ? "正在刷新…" : "手动刷新新作")
-                    }
-                }
-                .disabled(refreshing
-                          || store.followedActresses.isEmpty)
-                if !message.isEmpty {
-                    Text(message).font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text("来源：JavDB 演员页 / DMM，开 VPN 刷新更准")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle("关注新作")
-    }
-    private func refresh() {
-        refreshing = true
-        message = ""
-        let known = Set(store.entries.map {
-            CodeExtractor.normalizeKey($0.code)
-        })
-        Task { @MainActor in
-            do {
-                let found = try await FollowedReleaseRefresher
-                    .refresh(actresses: store.followedActresses,
-                             knownCodes: known)
-                releases = found
-                FollowedReleaseStore.save(found)
-                message = found.isEmpty
-                    ? "刷新完成，库里没有的新作暂无"
-                    : "刷新完成，发现 \(found.count) 部新作"
-            } catch {
-                message = error.localizedDescription
-            }
-            refreshing = false
-        }
-    }
-}
-
-struct FollowedReleaseDetailView: View {
-    let release: FollowedNewRelease
-    @State private var copied = false
-    var body: some View {
-        List {
-            if let cover = release.coverURL,
-               let url = URL(string: cover) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable()
-                            .aspectRatio(contentMode: .fit)
-                    }
-                }
-            }
-            LabeledContent("番号", value: release.code)
-            LabeledContent("演员", value: release.actress)
-            if let date = release.releaseDate {
-                LabeledContent("发行日期", value: date)
-            }
-            if let maker = release.maker {
-                LabeledContent("片商", value: maker)
-            }
-            LabeledContent("来源", value: release.source)
-            Button(copied ? "已复制" : "复制番号") {
-                UIPasteboard.general.string = release.code
-                copied = true
-            }
-        }
-        .navigationTitle(release.code)
     }
 }
 

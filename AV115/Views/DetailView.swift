@@ -336,19 +336,6 @@ struct DetailView: View {
             metaSection
             playSection
             StillsRowView(entry: current)
-            if let lead = current.effectiveLeadActress {
-                Button {
-                    store.toggleFollow(lead)
-                } label: {
-                    Label(store.isFollowed(lead)
-                          ? "已关注 \(lead)" : "关注 \(lead)",
-                          systemImage: store.isFollowed(lead)
-                          ? "bell.fill" : "bell")
-                }
-                .buttonStyle(GlassCapsuleButtonStyle(
-                    kind: store.isFollowed(lead) ? .selected : .normal,
-                    compact: true))
-            }
             if let metadata = current.metadata {
                 infoSection(metadata)
                 relatedActressesSection(metadata)
