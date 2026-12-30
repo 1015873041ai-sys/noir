@@ -1572,6 +1572,7 @@ final class LibraryStore: ObservableObject {
         }
         entries[current].preferredPan115CoverFileID = fileID
         entries[current].frameCoverFileID = nil
+        entries[current].isManualCover = true
         bumpCoverRevision()
         saveCache()
     }
@@ -2182,6 +2183,7 @@ final class LibraryStore: ObservableObject {
                 }
                 entries[entryIndex].frameCoverFileID = file.id
                 entries[entryIndex].preferredPan115CoverFileID = nil
+                entries[entryIndex].isManualCover = true
                 bumpCoverRevision()
                 saveCache()
                 let size = CoverCache.pixelSize(of: jpeg)
@@ -3066,6 +3068,16 @@ final class LibraryStore: ObservableObject {
 
     /// - Parameter onlyCodes: 非 nil 时只处理这些番号（增量导入用），
     ///   nil 时处理全部未达标（失败页重试用）。
+    /// 文件夹扫描入口复用现有刮削队列（不改导入逻辑）。
+    func scrapePendingPublic(onlyCodes: Set<String>) async {
+        await scrapePending(onlyCodes: onlyCodes)
+    }
+
+    func filenameFallbackMetadataPublic(
+        for entry: LibraryEntry) -> MovieMetadata {
+        filenameFallbackMetadata(for: entry)
+    }
+
     private func scrapePending(onlyCodes: Set<String>? = nil) async {
         // 待处理 = 未达标条目 + 元数据已成功但封面文件缺失的条目
         // （如用户清过封面缓存）：后者只补下封面，不重刮元数据。

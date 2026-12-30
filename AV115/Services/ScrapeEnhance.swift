@@ -11,6 +11,8 @@ enum EnhanceKeys {
     static let dualReview = "enhance_dual_review"
     static let throttle = "enhance_throttle"
     static let offlineRetry = "enhance_offline_retry"
+    /// 默认关：重刮时也替换手动封面。关时手动封面永不替换。
+    static let replaceManualCover = "enhance_replace_manual_cover"
     static func bool(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
     }
@@ -307,8 +309,7 @@ extension LibraryStore {
         guard !isScanning, !isScraping else { return }
         let targets = entries.filter { entry in
             guard let metadata = entry.metadata,
-                  !metadata.isFilenameFallback,
-                  !entry.manuallyMatched else { return false }
+                  !metadata.isFilenameFallback else { return false }
             return (metadata.maker ?? "").isEmpty
                 || (metadata.stillURLs ?? []).isEmpty
         }.map { $0.id }
@@ -382,9 +383,10 @@ extension LibraryStore {
         let state = FullRescrapeState.shared
         guard !state.isRunning, !isScanning, !isScraping else { return }
         let targets = entries.filter {
-            !$0.manuallyMatched
-                && $0.files.contains { $0.code != nil }
+            $0.files.contains { $0.code != nil }
         }.map { $0.id }
+        let replaceManualCover = UserDefaults.standard
+            .bool(forKey: EnhanceKeys.replaceManualCover)
         state.isRunning = true
         state.isPaused = false
         state.cancelled = false
@@ -412,13 +414,36 @@ extension LibraryStore {
                 state.currentCode = entry.code
                 progressText = "全量重新刮削 \(entry.code)（\(state.done + 1)/\(state.total)）"
                 do {
+                    // 手动封面默认不替换：不下载封面，
+                    // 只补剧照/片商/资料等其他字段。
+                    let protectCover = entry.hasManualCover
+                        && !replaceManualCover
                     let fresh = try await scrapeOne(
                         code: entry.code,
-                        forceCoverDownload: true,
+                        forceCoverDownload: !protectCover,
+                        downloadCovers: !protectCover,
                         coverOnlyBetter: true,
                         coverCacheKey: id)
                     if let index = entryIndex(identityOrCode: id) {
                         var merged = fresh
+                        if protectCover,
+                           let old = entries[index].metadata {
+                            // 封面与手动匹配内容保留旧的，
+                            // 只补缺失的其他字段。
+                            merged.coverURL = old.coverURL
+                            merged.thumbURL = old.thumbURL
+                            merged.coverReferer = old.coverReferer
+                            if entries[index].manuallyMatched {
+                                merged.title = old.title
+                                merged.actresses = old.actresses
+                                if (merged.maker ?? "").isEmpty {
+                                    merged.maker = old.maker
+                                }
+                                if (merged.stillURLs ?? []).isEmpty {
+                                    merged.stillURLs = old.stillURLs
+                                }
+                            }
+                        }
                         // 手动主演保留在名单第一位。
                         if let manual = entries[index].manualLeadActress,
                            !manual.isEmpty {
@@ -493,5 +518,145 @@ enum StudioBrand {
         ]
         let hash = studio.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         return palette[hash % palette.count]
+    }
+}
+
+// MARK: - 自主网盘选择扫描（新增入口，不动现有导入/核对）
+
+@MainActor
+final class FolderScanState: ObservableObject {
+    static let shared = FolderScanState()
+    @Published var isRunning = false
+    @Published var done = 0
+    @Published var total = 0
+    @Published var currentName = ""
+    var cancelled = false
+    var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
+}
+
+extension LibraryStore {
+    /// 扫描所选文件夹视频：已在库只补资料/剧照/片商，
+    /// 不重复建条目；新文件建条目并按番号刮削，刮不到
+    /// 落文件名进未归类。手动封面不覆盖。
+    func scanFolderAndScrape(folder: DriveItem,
+                             includeSubfolders: Bool,
+                             videos: [VideoFile]) {
+        let state = FolderScanState.shared
+        guard !state.isRunning, !isScanning, !isScraping else { return }
+        state.isRunning = true
+        state.cancelled = false
+        state.done = 0
+        state.total = videos.count
+        isScraping = true
+        let replaceManualCover = UserDefaults.standard
+            .bool(forKey: EnhanceKeys.replaceManualCover)
+        Task { @MainActor in
+            defer {
+                state.isRunning = false
+                isScraping = false
+                saveCache()
+            }
+            var existingKeys = Set<String>()
+            for entry in entries {
+                for file in entry.files {
+                    existingKeys.insert(file.dedupeKey)
+                }
+            }
+            var newIDs: [String] = []
+            for video in videos {
+                if state.cancelled { break }
+                state.currentName = video.name
+                progressText = "文件夹扫描 \(state.done + 1)/\(state.total)：\(video.name)"
+                if existingKeys.contains(video.dedupeKey) {
+                    // 已在库：只补缺失字段，手动封面不覆盖。
+                    if let entry = entries.first(where: {
+                        $0.files.contains {
+                            $0.dedupeKey == video.dedupeKey
+                        }
+                    }), let code = video.code ?? entry.files.first?.code,
+                       (entry.metadata?.maker ?? "").isEmpty
+                        || (entry.metadata?.stillURLs ?? []).isEmpty {
+                        let protect = entry.hasManualCover
+                            && !replaceManualCover
+                        if let fresh = try? await scrapeOne(
+                            code: code,
+                            downloadCovers: !protect,
+                            coverOnlyBetter: true,
+                            coverCacheKey: entry.id),
+                           let index = entryIndex(
+                               identityOrCode: entry.id),
+                           var metadata = entries[index].metadata {
+                            if (metadata.maker ?? "").isEmpty {
+                                metadata.maker = fresh.maker
+                            }
+                            if (metadata.stillURLs ?? []).isEmpty {
+                                metadata.stillURLs = fresh.stillURLs
+                            }
+                            if (metadata.series ?? "").isEmpty {
+                                metadata.series = fresh.series
+                            }
+                            if metadata.seller == nil {
+                                metadata.seller = fresh.seller
+                            }
+                            entries[index].metadata = metadata
+                        }
+                    }
+                } else {
+                    // 新文件：建条目，未刮削先落文件名，
+                    // 随后统一刮削，成功进识别、失败留未归类。
+                    let code = video.code
+                        ?? Self.filenameTitle(for: video)
+                    if let index = entries.firstIndex(where: {
+                        CodeExtractor.normalizeKey($0.code)
+                            == CodeExtractor.normalizeKey(code)
+                            && !$0.checkExtracted
+                    }) {
+                        if !entries[index].files.contains(where: {
+                            $0.dedupeKey == video.dedupeKey
+                        }) {
+                            entries[index].files.append(video)
+                        }
+                        newIDs.append(entries[index].id)
+                    } else {
+                        var entry = LibraryEntry(
+                            code: code, files: [video],
+                            metadata: nil, state: .pending)
+                        entry.metadata = filenameFallbackMetadataPublic(
+                            for: entry)
+                        entry.state = .success
+                        entries.append(entry)
+                        newIDs.append(entry.id)
+                    }
+                    existingKeys.insert(video.dedupeKey)
+                }
+                state.done += 1
+                if state.done % 10 == 0 { saveCache() }
+            }
+            saveCache()
+            if !state.cancelled, !newIDs.isEmpty {
+                progressText = "新文件 \(newIDs.count) 部，正在刮削…"
+                isScraping = false
+                await scrapePendingPublic(onlyCodes: Set(newIDs))
+                isScraping = true
+            }
+            progressText = state.cancelled
+                ? "文件夹扫描已取消（\(state.done)/\(state.total)）"
+                : "文件夹扫描完成：共 \(state.total) 个视频，新文件 \(newIDs.count) 部"
+        }
+    }
+
+    /// 列出文件夹视频（确认总数用）：含子文件夹递归，
+    /// 否则只列直属。
+    func listFolderVideos(folder: DriveItem,
+                          includeSubfolders: Bool) async throws
+        -> [VideoFile] {
+        if includeSubfolders {
+            return try await client().scanVideos(
+                rootCID: folder.cid) { _, _ in }
+        }
+        let items = try await client().listAll(cid: folder.cid)
+        return items.filter { $0.isVideo }.map {
+            Pan115Client.videoFile(from: $0, parentCID: folder.cid)
+        }
     }
 }

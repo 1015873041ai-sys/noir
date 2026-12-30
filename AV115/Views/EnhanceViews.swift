@@ -334,6 +334,7 @@ struct ScrapeEnhanceView: View {
     @AppStorage(EnhanceKeys.dualReview) private var dualReview = true
     @AppStorage(EnhanceKeys.throttle) private var throttle = true
     @AppStorage(EnhanceKeys.offlineRetry) private var offlineRetry = true
+    @AppStorage(EnhanceKeys.replaceManualCover) private var replaceManualCover = false
     @State private var showFullConfirm = false
 
     var body: some View {
@@ -350,6 +351,8 @@ struct ScrapeEnhanceView: View {
                     toggleRow("防封节奏", isOn: $throttle)
                     SettingsDivider()
                     toggleRow("断网自动补刮", isOn: $offlineRetry)
+                    SettingsDivider()
+                    toggleRow("重刮时也替换手动封面", isOn: $replaceManualCover)
                     SettingsDivider()
                     NavigationLink {
                         PendingReviewView()
@@ -373,7 +376,26 @@ struct ScrapeEnhanceView: View {
                 SettingsGroup(
                     title: "补刮与重刮", icon: "arrow.clockwise",
                     iconColor: .orange,
-                    footer: "增量补刮只补缺片商/剧照的条目。全量重新刮削保留自定义头像、女优/女演员分类、手动匹配与合并关系、观看记录，封面只换更好的；手动匹配条目跳过。默认不自动全量重刮。") {
+                    footer: "增量补刮只补缺片商/剧照的条目。全量重新刮削保留自定义头像、女优/女演员分类、手动匹配与合并关系、观看记录，封面只换更好的；手动匹配/手动换的封面默认不替换，只补剧照/片商/资料；打开上方开关才会替换。默认不自动全量重刮。") {
+                    NavigationLink {
+                        FolderScanPickerView(cid: "0", title: "115 网盘")
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsIcon(systemImage: "folder.badge.gearshape",
+                                         color: .blue)
+                            Text("从网盘选择文件夹扫描")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 52)
+                        .hitRect()
+                    }
+                    SettingsDivider()
                     SettingsButtonRow(
                         icon: "plus.circle", iconColor: .teal,
                         title: "增量补刮缺失字段",
@@ -453,5 +475,152 @@ struct ScrapeEnhanceView: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
         .hitRect()
+    }
+}
+
+// MARK: - 从网盘选择文件夹扫描
+
+struct FolderScanPickerView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @ObservedObject private var scan = FolderScanState.shared
+    let cid: String
+    let title: String
+    @State private var items: [DriveItem] = []
+    @State private var isLoading = true
+    @State private var loadError: String?
+    @State private var includeSubfolders = true
+    @State private var pendingFolder: DriveItem?
+    @State private var pendingVideos: [VideoFile] = []
+    @State private var counting = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("包含子文件夹")
+                    Spacer()
+                    Toggle("", isOn: $includeSubfolders)
+                        .labelsHidden()
+                }
+                .padding(.vertical, 10)
+                if scan.isRunning {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("扫描刮削 \(scan.done)/\(scan.total)")
+                            .font(.subheadline)
+                        ProgressView(value: scan.fraction)
+                        Text(scan.currentName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Button("取消", role: .destructive) {
+                            scan.cancelled = true
+                        }
+                        .buttonStyle(GlassCapsuleButtonStyle(
+                            kind: .destructive, compact: true))
+                    }
+                    .padding(.vertical, 10)
+                }
+                if !store.isLoggedIn {
+                    EmptyStateView(
+                        systemImage: "cloud.slash",
+                        title: "未登录 115",
+                        message: "登录后才能选文件夹扫描。")
+                } else if isLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在加载目录…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 20)
+                } else if let loadError {
+                    EmptyStateView(
+                        systemImage: "exclamationmark.triangle",
+                        title: "加载失败", message: loadError,
+                        buttonTitle: "重试",
+                        buttonAction: { Task { await load() } })
+                } else {
+                    ForEach(items.filter { $0.isDirectory }) { item in
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(AppTheme.folderBlue)
+                            Text(item.name)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("扫描此文件夹") {
+                                Task { await count(item) }
+                            }
+                            .buttonStyle(GlassCapsuleButtonStyle(
+                                kind: .selected, compact: true))
+                            .disabled(counting || scan.isRunning)
+                            NavigationLink {
+                                FolderScanPickerView(
+                                    cid: item.cid, title: item.name)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 10)
+                        Divider()
+                    }
+                    if items.allSatisfy({ !$0.isDirectory }) {
+                        Text("此目录没有子文件夹，可返回上一级扫描当前文件夹。")
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 16)
+                    }
+                }
+            }
+            .padding(.horizontal, AppTheme.pagePadding)
+            .padding(.top, 126 + noirIPadTopExtra)
+            .padding(.bottom, 120)
+        }
+        .fullBleedScroll()
+        .background(AppTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await load() }
+        .confirmationDialog(
+            "扫描「\(pendingFolder?.name ?? "")」？",
+            isPresented: Binding(
+                get: { pendingFolder != nil },
+                set: { if !$0 { pendingFolder = nil } }),
+            titleVisibility: .visible) {
+            Button("开始扫描刮削") {
+                if let folder = pendingFolder {
+                    store.scanFolderAndScrape(
+                        folder: folder,
+                        includeSubfolders: includeSubfolders,
+                        videos: pendingVideos)
+                }
+                pendingFolder = nil
+            }
+            Button("取消", role: .cancel) { pendingFolder = nil }
+        } message: {
+            Text("共 \(pendingVideos.count) 个视频文件\(includeSubfolders ? "（含子文件夹）" : "（仅本文件夹）")。已在库的只补资料/剧照/片商，不重复建条目；新文件建条目刮削，刮不到进未归类。手动封面不覆盖。")
+        }
+    }
+
+    private func load() async {
+        guard store.isLoggedIn else { isLoading = false; return }
+        isLoading = true
+        do {
+            items = try await store.client().listAll(cid: cid)
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    private func count(_ folder: DriveItem) async {
+        counting = true
+        defer { counting = false }
+        do {
+            pendingVideos = try await store.listFolderVideos(
+                folder: folder,
+                includeSubfolders: includeSubfolders)
+            pendingFolder = folder
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 }

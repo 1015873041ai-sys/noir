@@ -304,6 +304,19 @@ struct LibraryEntry: Identifiable, Codable, Equatable {
 
     var checkExtracted: Bool { isCheckExtracted == true }
 
+    /// 手动封面标记（2.9.0）：手动匹配/手动换封面时置 true。
+    /// 全量重刮与增量补刮默认跳过封面替换，只补其他字段；
+    /// 设置里打开「重刮时也替换手动封面」才允许替换。
+    /// 旧缓存/旧备份无此字段，Optional 兼容解码；
+    /// 手动匹配/115封面/截帧封面即使无标记也按手动封面保护。
+    var isManualCover: Bool? = nil
+
+    var hasManualCover: Bool {
+        isManualCover == true || manuallyMatched
+            || preferredPan115CoverFileID != nil
+            || frameCoverFileID != nil
+    }
+
     /// 女优分类归属：手动归类优先，其次实际主演。
     var effectiveCategoryActress: String? {
         if let category = manualCategoryActress?
