@@ -43,6 +43,11 @@ enum FallbackSource: String, CaseIterable {
     case caribbean
     case heyzo
     case fc2
+    case avsox
+    case fc2cmadb
+    case fc2ppvdb
+    case javten
+    case javarchive
 
     var displayName: String {
         switch self {
@@ -61,6 +66,11 @@ enum FallbackSource: String, CaseIterable {
         case .caribbean: return "加勒比 Caribbeancom"
         case .heyzo: return "HEYZO 官网"
         case .fc2: return "FC2 官方"
+        case .avsox: return "AVSOX"
+        case .fc2cmadb: return "FC2CMADB"
+        case .fc2ppvdb: return "FC2PPV-DB"
+        case .javten: return "JAVten"
+        case .javarchive: return "JavArchive"
         }
     }
 
@@ -75,8 +85,10 @@ enum FallbackSource: String, CaseIterable {
     /// 有码目录/厂商源只认标准番号，避免对每个文件无谓地逐站试错。
     func applies(to code: String) -> Bool {
         switch self {
-        case .fc2:
+        case .fc2, .fc2cmadb, .fc2ppvdb, .javten, .javarchive:
             return FallbackScrapers.fc2ArticleID(from: code) != nil
+        case .avsox:
+            return FallbackScrapers.codeKind(code) == .uncensored
         case .tokyohot:
             return FallbackScrapers.tokyoHotID(from: code) != nil
         case .onepondo:
@@ -107,6 +119,11 @@ enum FallbackSource: String, CaseIterable {
         case .caribbean: return try await FallbackScrapers.scrapeCaribbean(code: code)
         case .heyzo: return try await FallbackScrapers.scrapeHeyzo(code: code)
         case .fc2: return try await FallbackScrapers.scrapeFC2(code: code)
+        case .avsox: return try await FallbackScrapers.scrapeSearchSite(code: code, source: displayName, base: "https://avsox.click")
+        case .fc2cmadb: return try await FallbackScrapers.scrapeSearchSite(code: code, source: displayName, base: "https://fc2cmadb.com")
+        case .fc2ppvdb: return try await FallbackScrapers.scrapeSearchSite(code: code, source: displayName, base: "https://fc2ppvdb.com")
+        case .javten: return try await FallbackScrapers.scrapeSearchSite(code: code, source: displayName, base: "https://javten.com")
+        case .javarchive: return try await FallbackScrapers.scrapeSearchSite(code: code, source: displayName, base: "https://www.javarchive.com")
         }
     }
 }
@@ -121,6 +138,69 @@ enum FallbackScrapers {
     private static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+
+    // MARK: - 番号分类分流（2.8.6，学 Peach 规律自写）
+    enum CodeKind { case censored, amateur, uncensored, fc2 }
+    static func codeKind(_ code: String) -> CodeKind {
+        let upper = code.uppercased()
+        if fc2ArticleID(from: code) != nil { return .fc2 }
+        if heyzoID(from: code) != nil || tokyoHotID(from: code) != nil
+            || dateCodeID(from: code, prefixes: ["1PONDO", "CARIB"]) != nil {
+            return .uncensored
+        }
+        // 素人系：SIRO/STP/STN 等厂牌，或三位数字前缀（300MIUM/200GANA）
+        if upper.range(of: #"^\d{3}[A-Z]{2,6}[-_ ]?\d+$"#,
+                       options: .regularExpression) != nil {
+            return .amateur
+        }
+        if let parts = standardParts(from: code),
+           ["SIRO", "STP", "STN", "GANA", "MIUM", "ARA", "DCV"]
+            .contains(parts.prefix) {
+            return .amateur
+        }
+        return .censored
+    }
+    /// Prestige 自家厂牌（不在 DMM 上架，认官网）。
+    static func isPrestigeLabel(_ code: String) -> Bool {
+        guard let parts = standardParts(from: code) else { return false }
+        return ["ABP", "ABW", "ABF", "ABS", "ABN", "BGN", "CHN",
+                "EDD", "FFT", "FIV", "INJ", "JBS", "LOL", "MGT",
+                "PPT", "SGA", "SRN", "TAK", "URW", "WPS", "YRH"]
+            .contains(parts.prefix)
+    }
+    /// 按分类的兜底渠道顺序（JavDB 主源在 scrapeOne 先行，不动）。
+    static func orderedSources(for code: String) -> [FallbackSource] {
+        switch codeKind(code) {
+        case .censored:
+            var list: [FallbackSource] = []
+            if isPrestigeLabel(code) { list.append(.prestige) }
+            list += [.r18dev, .fanza, .avbase, .javbus, .mgstage,
+                     .jav321, .missav, .javmenu, .javguru]
+            if !isPrestigeLabel(code) { list.append(.prestige) }
+            return list
+        case .amateur:
+            return [.mgstage, .avbase, .javbus, .r18dev, .jav321,
+                    .missav, .javmenu, .javguru]
+        case .uncensored:
+            return [.onepondo, .caribbean, .heyzo, .tokyohot,
+                    .avbase, .javbus, .avsox, .missav, .javguru]
+        case .fc2:
+            return [.fc2, .fc2cmadb, .fc2ppvdb, .javten, .javarchive]
+        }
+    }
+    /// 通用站内搜索源（FC2 专站/AVSOX）：只进番号对上的详情页，
+    /// 解析不到/被拦如实失败，绝不拿搜索首项凑数。
+    static func scrapeSearchSite(code: String, source: String,
+                                 base: String) async throws -> MovieMetadata {
+        let id = fc2ArticleID(from: code) ?? code
+        let encoded = id.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics) ?? id
+        return try await scrapeViaSearch(
+            searchURLs: ["\(base)/search?q=\(encoded)",
+                         "\(base)/?s=\(encoded)"],
+            code: code, source: source, base: base)
+    }
 
     // MARK: - JavBus
 
@@ -480,32 +560,51 @@ enum FallbackScrapers {
         let html = try await fetchHTML(urlString: urlString, source: source,
                                        referer: "https://r18.dev/")
         guard let data = html.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) else {
+              let dict = (try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any] else {
             throw FallbackScrapeError(source: source, reason: "未找到番号 \(code)")
         }
-        // 严格校验：JSON 的 dvd_id 必须与目标番号归一化完全一致。
-        guard let dvdID = jsonString(object, keys: ["dvd_id"]),
-              CodeExtractor.normalizeKey(dvdID) == CodeExtractor.normalizeKey(code)
-        else {
-            throw FallbackScrapeError(source: source, reason: "未找到番号 \(code) 或番号不一致")
+        // 严格校验（2.8.6 按实测 JSON 修）：content_id 须含目标
+        // 厂牌+数字（118abp00123 / midv962 两种写法都认），
+        // 对不上视为串号丢弃。
+        let contentID = (dict["content_id"] as? String ?? "").lowercased()
+        guard let parts = standardParts(from: code) else {
+            throw FallbackScrapeError(source: source, reason: "非标准番号")
         }
-        guard let title = jsonString(object, keys: ["title_ja", "title_en", "title"]),
-              !title.isEmpty else {
+        let digitsNoZero = String(Int(parts.digits) ?? 0)
+        let padded = String(repeating: "0",
+                            count: max(0, 5 - parts.digits.count))
+            + parts.digits
+        let prefix = parts.prefix.lowercased()
+        guard contentID.contains(prefix + padded)
+                || contentID.contains(prefix + digitsNoZero) else {
+            throw FallbackScrapeError(source: source,
+                                      reason: "未找到番号 \(code) 或番号不一致")
+        }
+        guard let title = dict["title"] as? String, !title.isEmpty else {
             throw FallbackScrapeError(source: source, reason: "页面解析失败（无标题）")
         }
+        let jacket = ((dict["images"] as? [String: Any])?["jacket_image"]
+            as? [String: Any])
+        let cover = [jacket?["large2"] as? String,
+                     jacket?["large"] as? String]
+            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("http") }
+        let maker = ((dict["maker"] as? [String: Any])?["name"] as? String)
+            ?? jsonString(dict, keys: ["maker_name_ja", "maker_name_en"])
+        let series = ((dict["series"] as? [String: Any])?["name"] as? String)
         return MovieMetadata(
             code: code,
             title: cleanTitle(title, code: code),
-            coverURL: jsonString(object, keys: ["jacket_full_url", "jacket_url"]),
-            thumbURL: jsonString(object, keys: ["jacket_thumb_url"]),
-            // 只取 actresses 字段（女性区），不读 actors/directors。
-            actresses: cleanFemaleNames(jsonNames(object, keys: ["actresses", "actress"])),
-            releaseDate: jsonString(object, keys: ["release_date", "dvd_release_date"]),
-            duration: jsonString(object, keys: ["runtime_mins", "runtime"])
-                .map { "\($0) 分钟" },
-            maker: jsonString(object, keys: ["maker_name_ja", "maker_name_en", "maker_name"]),
-            series: jsonString(object, keys: ["series_name_ja", "series_name_en", "series_name"]),
-            tags: dedupe(jsonNames(object, keys: ["categories", "category"])),
+            coverURL: cover,
+            thumbURL: nil,
+            actresses: cleanFemaleNames(jsonNames(dict, keys: ["actresses"])),
+            releaseDate: dict["release_date"] as? String,
+            duration: (dict["runtime_minutes"] as? NSNumber)
+                .map { "\($0.intValue) 分钟" },
+            maker: maker,
+            series: series,
+            tags: dedupe(jsonNames(dict, keys: ["categories"])),
             rating: nil,
             detailURL: urlString,
             scrapedAt: Date(),
@@ -593,8 +692,7 @@ enum FallbackScrapers {
             urlString: urlString, source: source,
             referer: "https://www.mgstage.com/", cookie: "adc=1")
         return try parseGeneric(html: html, code: code, source: source,
-                                detailURL: urlString, base: "https://www.mgstage.com",
-                                makerDefault: "MGStage")
+                                detailURL: urlString, base: "https://www.mgstage.com")
     }
 
     // MARK: - Prestige 官网（站内搜索 → 商品页）

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 2.8.5：剧照/片商只走 DMM，删关注新作，115离线保留
+// MARK: - 2.8.6：按番号分类分流多渠道（学 Peach 规律自写），删关注新作，115离线保留
 // 2.8.4 的 MGStage/DUGA/JavBus/JavDB 剧照渠道已彻底撤掉
 // （串片、不高清、全归 MGStage）。
 // 硬规矩：刮不到不显示绝不瞎加；刮到的必须和番号对上；
@@ -158,11 +158,19 @@ extension LibraryStore {
                             }
                         }
                         if let maker = result.maker, !maker.isEmpty {
-                            entries[index].metadata?.maker = maker
-                            entries[index].metadata?
-                                .studioConfirmed = true
-                            entries[index].metadata?
-                                .studioSource = result.makerSource
+                            let oldMaker = entries[index].metadata?
+                                .maker ?? ""
+                            let wasConfirmed = entries[index]
+                                .metadata?.studioConfirmed == true
+                            // 只填空不覆盖已确认片商
+                            if oldMaker.isEmpty || !wasConfirmed
+                                || oldMaker == maker {
+                                entries[index].metadata?.maker = maker
+                                entries[index].metadata?
+                                    .studioConfirmed = true
+                                entries[index].metadata?
+                                    .studioSource = result.makerSource
+                            }
                         }
                     }
                     if !(result.stills ?? []).isEmpty {
@@ -311,20 +319,41 @@ enum StillScraper {
         var makerSource: String?
     }
 
-    /// 只走 DMM：剧照 DMM 官方图，片商 FANZA/DMM 目录。
-    /// 番号对上才采用；刮不到如实返回空，不显示不瞎加。
+    /// 2.8.6 分类分流：剧照只认出版方（有码 DMM→MGStage 直链补
+    /// Prestige 等 DMM 不上架厂牌，素人 MGStage，FC2/无码不刮）；
+    /// 片商官网优先，社区源双源一致才信，取不到空着绝不默认填。
     static func scrape(code: String) async -> Result {
-        let stills = await dmmStills(code: code)
-        let m = await officialMaker(code: code)
-        return Result(stills: (stills?.isEmpty == false)
-                        ? stills : nil,
-                      source: (stills?.isEmpty == false)
-                        ? "DMM" : nil,
+        let kind = FallbackScrapers.codeKind(code)
+        var stills: [String]?
+        var source: String?
+        switch kind {
+        case .fc2, .uncensored:
+            stills = nil
+        case .amateur:
+            stills = await mgstageDirectStills(code: code)
+            if stills == nil {
+                stills = await mgstagePageStills(code: code)
+            }
+            source = stills == nil ? nil : "MGStage 官网"
+        case .censored:
+            stills = await dmmStills(code: code)
+            source = stills == nil ? nil : "DMM"
+            if stills == nil {
+                stills = await mgstageDirectStills(code: code)
+                if stills == nil {
+                    stills = await mgstagePageStills(code: code)
+                }
+                source = stills == nil ? nil : "MGStage 官网"
+            }
+        }
+        let m = await makerChain(code: code, kind: kind)
+        return Result(stills: (stills?.isEmpty == false) ? stills : nil,
+                      source: (stills?.isEmpty == false) ? source : nil,
                       maker: m?.name, makerSource: m?.source)
     }
 
     /// DMM：cid 与 1+cid 两种拼法，jp-1 验真后逐张验，
-    /// 有几张存几张，302 占位绝不存。
+    /// 302 占位绝不存。
     private static func dmmStills(code: String) async -> [String]? {
         guard let cid = FallbackScrapers.contentID(from: code)
         else { return nil }
@@ -341,26 +370,116 @@ enum StillScraper {
                 if await StillHTTP.imageExists(
                     url, referer: "https://www.dmm.co.jp/") {
                     stills.append(url)
-                } else {
-                    break
-                }
+                } else { break }
             }
             return stills
         }
         return nil
     }
 
-    /// 片商只走 DMM：FANZA/DMM 目录确认才算。
-    private static func officialMaker(code: String)
-        async -> (name: String, source: String)? {
-        let officials: [FallbackSource] = [.fanza]
+    /// MGStage 图片直链：文件名带完整番号，逐张验真；
+    /// maker 段候选逐个试，错段 403 不会串片。
+    private static func mgstageDirectStills(code: String) async -> [String]? {
+        let upper = code.uppercased()
+        guard let g = JavDBScraper.regexMatches(
+            pattern: #"^(\d{3})?([A-Z]{2,6})[-_ ]?(\d{2,5})$"#,
+            in: upper).first, g.count > 3 else { return nil }
+        let label = ((g[1]) + g[2]).lowercased()
+        let number = g[3]
+        let fileCode = "\(label)-\(number)"
+        var segments: [String] = []
+        if FallbackScrapers.isPrestigeLabel(code) { segments.append("prestige") }
+        if label == "siro" || label == "stp" || label == "stn" {
+            segments.append("shirouto")
+        }
+        if label.hasSuffix("gana") { segments.append("nanpatv") }
+        for extra in ["prestige", "shirouto", "nanpatv", "mgstage",
+                      "realworks", "hmp", "bibian"]
+        where !segments.contains(extra) { segments.append(extra) }
+        for segment in segments {
+            let first = "https://image.mgstage.com/images/\(segment)/"
+                + "\(label)/\(number)/cap_e_0_\(fileCode).jpg"
+            guard await StillHTTP.imageExists(
+                first, referer: "https://www.mgstage.com/")
+            else { continue }
+            var stills = [first]
+            for n in 1...19 {
+                let url = "https://image.mgstage.com/images/\(segment)/"
+                    + "\(label)/\(number)/cap_e_\(n)_\(fileCode).jpg"
+                if await StillHTTP.imageExists(
+                    url, referer: "https://www.mgstage.com/") {
+                    stills.append(url)
+                } else { break }
+            }
+            return stills
+        }
+        return nil
+    }
+
+    /// MGStage 商品页：只收 href 里含本番号的 sample 图，
+    /// 推荐位其他影片图一律不收（2.8.4 串片教训）。
+    private static func mgstagePageStills(code: String) async -> [String]? {
+        let url = "https://www.mgstage.com/product/product_detail/\(code)/"
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://www.mgstage.com/", cookie: "adc=1")
+        else { return nil }
+        let key = CodeExtractor.normalizeKey(code)
+        var found: [String] = []
+        for img in extractImages(html, base: "https://www.mgstage.com") {
+            let flat = img.uppercased().filter { $0.isLetter || $0.isNumber }
+            guard flat.contains(key), img.contains("cap_e"),
+                  !found.contains(img) else { continue }
+            if await StillHTTP.imageExists(
+                img, referer: "https://www.mgstage.com/") {
+                found.append(img)
+            }
+        }
+        return found.isEmpty ? nil : found
+    }
+
+    /// 片商链：官网/出版方优先；社区源 AVBase+JavBus 双源一致才信。
+    private static func makerChain(
+        code: String, kind: FallbackScrapers.CodeKind
+    ) async -> (name: String, source: String)? {
+        if kind == .fc2 { return nil }
+        let officials: [FallbackSource]
+        switch kind {
+        case .censored:
+            officials = FallbackScrapers.isPrestigeLabel(code)
+                ? [.prestige, .r18dev, .fanza]
+                : [.r18dev, .fanza]
+        case .amateur:
+            officials = [.mgstage]
+        case .uncensored:
+            officials = [.onepondo, .caribbean, .heyzo, .tokyohot]
+        case .fc2:
+            officials = []
+        }
         for source in officials where source.applies(to: code) {
             if let meta = try? await source.scrape(code: code),
                CodeExtractor.normalizeKey(meta.code)
                 == CodeExtractor.normalizeKey(code),
-               let maker = meta.maker, !maker.isEmpty {
+               let maker = meta.maker?.trimmingCharacters(
+                   in: .whitespacesAndNewlines), !maker.isEmpty {
                 return (maker, source.displayName)
             }
+        }
+        if kind == .uncensored { return nil }
+        // 社区双源一致才自动采用，单源/不一致宁可空着。
+        var makers: [String] = []
+        for source in [FallbackSource.avbase, .javbus]
+        where source.applies(to: code) {
+            if let meta = try? await source.scrape(code: code),
+               CodeExtractor.normalizeKey(meta.code)
+                == CodeExtractor.normalizeKey(code),
+               let maker = meta.maker?.trimmingCharacters(
+                   in: .whitespacesAndNewlines), !maker.isEmpty {
+                makers.append(maker)
+            }
+        }
+        if makers.count == 2,
+           makers[0].lowercased() == makers[1].lowercased() {
+            return (makers[0], "AVBase+JavBus 双源一致")
         }
         return nil
     }
@@ -627,11 +746,30 @@ struct StillImageView: View {
 }
 
 enum StillImageLoader {
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 400 * 1024 * 1024
+        return c
+    }()
+    private static let lock = NSLock()
+    private static var inflight: [String: Task<UIImage?, Never>] = [:]
     static func load(_ urlString: String) async -> UIImage? {
         if let hit = cache.object(forKey: urlString as NSString) {
             return hit
         }
+        lock.lock()
+        if let task = inflight[urlString] {
+            lock.unlock()
+            return await task.value
+        }
+        let task = Task<UIImage?, Never> { await fetch(urlString) }
+        inflight[urlString] = task
+        lock.unlock()
+        let image = await task.value
+        lock.lock(); inflight[urlString] = nil; lock.unlock()
+        return image
+    }
+    private static func fetch(_ urlString: String) async -> UIImage? {
         guard let url = URL(string: urlString),
               !urlString.contains("now_printing")
         else { return nil }
@@ -647,9 +785,13 @@ enum StillImageLoader {
             .noRedirectSession.data(for: request),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200,
-              let image = UIImage(data: data)
+              let raw = UIImage(data: data)
         else { return nil }
-        cache.setObject(image, forKey: urlString as NSString)
+        // 后台预解码，滑动时不再边滑边解码卡顿；
+        // preparingForDisplay 保持原图质量不降采样。
+        let image = raw.byPreparingForDisplay() ?? raw
+        let cost = Int(image.size.width * image.size.height * 4)
+        cache.setObject(image, forKey: urlString as NSString, cost: cost)
         return image
     }
 }
@@ -685,6 +827,11 @@ struct StillsRowView: View {
                                 }
                         }
                     }
+                }
+            }
+            .onAppear {
+                for url in stills.prefix(4) {
+                    Task { _ = await StillImageLoader.load(url) }
                 }
             }
             .fullScreenCover(item: Binding(
@@ -724,7 +871,7 @@ struct StillPagerView: View {
             .tabViewStyle(.page(indexDisplayMode: .automatic))
             .offset(y: dragOffset)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 30)
                     .onChanged { value in
                         // 只接竖直下滑，横滑切图不受影响
                         if value.translation.height > 0,
@@ -757,7 +904,7 @@ struct StillPagerView: View {
     }
     /// 预加载相邻图，左右滑动跟手不卡。
     private func preload(around i: Int) {
-        for j in [i - 1, i + 1] where stills.indices.contains(j) {
+        for j in [i - 2, i - 1, i + 1, i + 2] where stills.indices.contains(j) {
             let url = stills[j]
             Task { _ = await StillImageLoader.load(url) }
         }

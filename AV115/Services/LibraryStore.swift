@@ -3415,7 +3415,7 @@ final class LibraryStore: ObservableObject {
                     "JavDB 核对失败：" + reasons.joined(separator: "；")
             ])
         }
-        for source in FallbackSource.allCases
+        for source in FallbackScrapers.orderedSources(for: code)
         where source.isEnabled && source.applies(to: code) {
             // 源间小间隔，降低触发反爬的概率。
             try? await Task.sleep(nanoseconds: 400_000_000)
