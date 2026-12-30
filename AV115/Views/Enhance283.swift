@@ -36,6 +36,60 @@ enum FollowedReleaseStore {
 }
 
 enum StudioBrand {
+    /// 片商日英别名统一（2.8.8）：同一片商在 DMM/AVBase/JavBus
+    /// 写法不一（エスワン / S1 NO.1 STYLE / S1），先归一成官网
+    /// 显示名再比对、分组、显示，避免双源一致被写法差异丢弃，
+    /// 也避免首页同片商拆成两张卡。只认整名别名，不做子串猜测。
+    static func canonicalName(_ studio: String) -> String {
+        let trimmed = studio.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        let key = normalizedKey(trimmed)
+        for group in aliasGroups
+        where group.aliases.contains(where: {
+            normalizedKey($0) == key
+        }) {
+            return group.display
+        }
+        return trimmed
+    }
+
+    private static func normalizedKey(_ value: String) -> String {
+        value.lowercased()
+            .replacingOccurrences(of: "株式会社", with: "")
+            .filter { $0.isLetter || $0.isNumber }
+    }
+
+    private static let aliasGroups:
+        [(display: String, aliases: [String])] = [
+        ("S1 NO.1 STYLE",
+         ["S1", "S1 NO.1 STYLE", "S1 No.1 Style", "エスワン",
+          "エスワン ナンバーワンスタイル", "エスワンナンバーワンスタイル"]),
+        ("MOODYZ", ["MOODYZ", "Moodyz", "ムーディーズ"]),
+        ("IDEAPOCKET",
+         ["IDEAPOCKET", "IdeaPocket", "アイデアポケット"]),
+        ("Prestige", ["Prestige", "PRESTIGE", "プレステージ"]),
+        ("Attackers", ["Attackers", "アタッカーズ"]),
+        ("Madonna", ["Madonna", "マドンナ"]),
+        ("FALENO", ["FALENO", "Faleno", "ファレノ"]),
+        ("kawaii*", ["kawaii*", "kawaii", "カワイイ"]),
+        ("WANZ FACTORY",
+         ["WANZ FACTORY", "Wanz Factory", "ワンズファクトリー"]),
+        ("Das!", ["Das!", "DAS", "ダスッ！", "ダスッ"]),
+        ("本中", ["本中", "Honnaka", "HONNAKA"]),
+        ("PREMIUM", ["PREMIUM", "Premium", "プレミアム"]),
+        ("kira☆kira",
+         ["kira☆kira", "KiraKira", "キラ☆キラ", "キラキラ"]),
+        ("OPPAI", ["OPPAI", "おっぱい"]),
+        ("SOD", ["SOD", "Soft On Demand", "ソフト・オン・デマンド",
+                 "ソフトオンデマンド"]),
+        ("Tokyo-Hot", ["Tokyo-Hot", "Tokyo Hot", "东京热", "東京熱"]),
+        ("一本道", ["一本道", "1pondo", "1Pondo"]),
+        ("Caribbeancom",
+         ["Caribbeancom", "カリビアンコム", "加勒比"]),
+        ("HEYZO", ["HEYZO", "Heyzo"]),
+        ("MGStage", ["MGStage", "MGS", "エムジーステージ"]),
+    ]
+
     /// 官网标：日文名（库里 maker 实际写法）+ 英文名映射到
     /// 片商官网真 logo 图（2.8.7 从各官网首页实抓并验 200；
     /// 旧 apple-touch-icon 地址大半 404，是没官网标的根源）。
@@ -71,8 +125,10 @@ enum StudioBrand {
             (["OPPAI", "おっぱい"],
              "https://cdn.up-timely.com/image/20/site_design/base/logo_image/L3WuQ3dmjEgvcCtfl6ZWiJDC6RU42TEOilvIajun.png"),
         ]
+        let canonical = canonicalName(studio)
         for item in map where item.keys.contains(where: {
-            studio.localizedCaseInsensitiveContains($0)
+            canonical.localizedCaseInsensitiveContains($0)
+                || studio.localizedCaseInsensitiveContains($0)
         }) {
             return URL(string: item.url)
         }
@@ -88,8 +144,8 @@ extension LibraryStore {
         for entry in visibleEntries {
             guard entry.metadata?.studioConfirmed == true
             else { continue }
-            let maker = (entry.metadata?.maker ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let maker = StudioBrand.canonicalName(
+                entry.metadata?.maker ?? "")
             guard !maker.isEmpty else { continue }
             dict[maker, default: []].append(entry)
         }
@@ -235,6 +291,64 @@ extension LibraryStore {
     }
 }
 
+extension LibraryStore {
+    /// 手动 JavDB 刮剧照（2.8.8）：正常渠道先刮、没刮到列清单后，
+    /// 用户自己选中再点这个。只抓 JavDB 详情页剧照区、番号核对
+    /// 页面，来源标注「JavDB手动」；不动片商/元数据/封面。
+    /// 无码/老片正常渠道空着时也走这里，绝不自动跑。
+    func manualJavDBStills(entryIDs: Set<String>) {
+        guard !isScanning, !isScraping else { return }
+        let ids = Array(entryIDs)
+        guard !ids.isEmpty else { return }
+        isScraping = true
+        progressText = "JavDB手动刮剧照（0/\(ids.count)）"
+        Task { @MainActor in
+            var done = 0
+            var ok = 0
+            var missed: [String] = []
+            for id in ids {
+                if !isScraping { break }
+                guard let entry = entry(code: id) else {
+                    done += 1; continue
+                }
+                progressText = "JavDB手动刮剧照 \(entry.code)"
+                    + "（\(done + 1)/\(ids.count)）"
+                let stills = try? await JavDBScraper()
+                    .scrapeStills(code: entry.code)
+                if let stills, !stills.isEmpty,
+                   let index = entryIndex(identityOrCode: id) {
+                    if entries[index].metadata == nil {
+                        entries[index].metadata = MovieMetadata(
+                            code: entry.code, title: entry.code,
+                            coverURL: nil, actresses: [],
+                            releaseDate: nil, duration: nil,
+                            maker: nil, series: nil, tags: [],
+                            rating: nil, detailURL: nil,
+                            scrapedAt: Date(),
+                            stillURLs: stills,
+                            stillSource: "JavDB手动")
+                    } else {
+                        entries[index].metadata?.stillURLs = stills
+                        entries[index].metadata?.stillSource =
+                            "JavDB手动"
+                    }
+                    ok += 1
+                } else {
+                    missed.append(entry.code)
+                }
+                done += 1
+                if done % 5 == 0 { saveCache() }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+            saveCache()
+            isScraping = false
+            progressText = "JavDB手动刮剧照完成：成功 \(ok)/\(done) 部"
+                + (missed.isEmpty ? ""
+                   : "；没刮到：" + missed.joined(separator: "、"))
+        }
+    }
+}
+
 // MARK: - 不跟重定向的会话（302 = 无图，占位图绝不存）
 
 final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
@@ -277,6 +391,28 @@ enum StillHTTP {
         else { return false }
         let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
         return http.statusCode == 200 && type.contains("image")
+    }
+
+    /// GET 首段验真图（JavDB 图床常拒 HEAD）：200/206 且图片类型。
+    static func imageReachable(_ urlString: String,
+                               referer: String? = nil) async -> Bool {
+        guard let url = URL(string: urlString),
+              !urlString.contains("now_printing")
+        else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
+        if let referer {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+        guard let (_, response) = try? await noRedirectSession
+            .data(for: request),
+              let http = response as? HTTPURLResponse
+        else { return false }
+        let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+        return (http.statusCode == 200 || http.statusCode == 206)
+            && type.contains("image")
     }
 
     static func fetchHTML(_ urlString: String,
@@ -470,11 +606,14 @@ enum StillScraper {
         let officials: [FallbackSource]
         switch kind {
         case .censored:
+            // 2.8.8：有码片商先问 DMM/FANZA 官网（SONE-520
+            // 剧照 DMM 有、片商却没问 DMM 是详情无片商根源），
+            // 再 r18.dev 目录；Prestige 不在 DMM 仍官网优先。
             officials = FallbackScrapers.isPrestigeLabel(code)
-                ? [.prestige, .r18dev, .fanza]
-                : [.r18dev, .fanza]
+                ? [.prestige, .fanza, .r18dev]
+                : [.fanza, .r18dev]
         case .amateur:
-            officials = [.mgstage]
+            officials = [.mgstage, .fanza, .r18dev]
         case .uncensored:
             officials = [.onepondo, .caribbean, .heyzo, .tokyohot]
         case .fc2:
@@ -486,7 +625,8 @@ enum StillScraper {
                 == CodeExtractor.normalizeKey(code),
                let maker = meta.maker?.trimmingCharacters(
                    in: .whitespacesAndNewlines), !maker.isEmpty {
-                return (maker, source.displayName)
+                return (StudioBrand.canonicalName(maker),
+                        source.displayName)
             }
         }
         if kind == .uncensored { return nil }
@@ -502,9 +642,13 @@ enum StillScraper {
                 makers.append(maker)
             }
         }
+        // 双源先归一别名再比：エスワン 与 S1 是同一片商，
+        // 不能因写法不同丢弃（SONE-520 根源之二）。
         if makers.count == 2,
-           makers[0].lowercased() == makers[1].lowercased() {
-            return (makers[0], "AVBase+JavBus 双源一致")
+           StudioBrand.canonicalName(makers[0])
+            == StudioBrand.canonicalName(makers[1]) {
+            return (StudioBrand.canonicalName(makers[0]),
+                    "AVBase+JavBus 双源一致")
         }
         return nil
     }

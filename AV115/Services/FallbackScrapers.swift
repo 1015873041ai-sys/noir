@@ -592,6 +592,8 @@ enum FallbackScrapers {
             .first { $0.hasPrefix("http") }
         let maker = ((dict["maker"] as? [String: Any])?["name"] as? String)
             ?? jsonString(dict, keys: ["maker_name_ja", "maker_name_en"])
+            ?? ((dict["label"] as? [String: Any])?["name"] as? String)
+            ?? jsonString(dict, keys: ["label_name_ja", "label_name_en"])
         let series = ((dict["series"] as? [String: Any])?["name"] as? String)
         return MovieMetadata(
             code: code,
@@ -662,24 +664,50 @@ enum FallbackScrapers {
         guard let cid = contentID(from: code) else {
             throw FallbackScrapeError(source: source, reason: "非标准番号")
         }
-        // content_id 常见变体：原样、数字前加 1（如 1midv00910）。
+        // content_id 变体与剧照链一致六种（2.8.8 补齐，原只试
+        // 两种，片商链问 DMM 时容易漏）；数字版详情先行，
+        // DVD 版（mono）兜底老片。页面番号严格校验在
+        // parseGeneric，变体试错不会串片。
         var lastError: Error = FallbackScrapeError(source: source, reason: "未找到番号 \(code)")
-        for variant in [cid, "1" + cid] {
-            let urlString = "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=\(variant)/"
-            do {
-                let html = try await fetchHTML(
-                    urlString: urlString, source: source,
-                    referer: "https://www.dmm.co.jp/",
-                    cookie: "age_check_done=1; ckcy=1")
-                return try parseGeneric(html: html, code: code, source: source,
-                                        detailURL: urlString, base: "https://www.dmm.co.jp")
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                continue
+        var fallbackMeta: MovieMetadata?
+        let variants = [cid, "1" + cid, "h_118" + cid,
+                        "118" + cid, "2" + cid, "6" + cid]
+        for variant in variants {
+            for urlString in [
+                "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=\(variant)/",
+                "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=\(variant)/",
+            ] {
+                do {
+                    let html = try await fetchHTML(
+                        urlString: urlString, source: source,
+                        referer: "https://www.dmm.co.jp/",
+                        cookie: "age_check_done=1; ckcy=1")
+                    let meta = try parseGeneric(
+                        html: html, code: code, source: source,
+                        detailURL: urlString,
+                        base: "https://www.dmm.co.jp")
+                    // 片商链靠 maker：本页没解析出片商就继续试
+                    // 下一变体/版式，不拿空片商当成功返回。
+                    if let maker = meta.maker,
+                       !maker.trimmingCharacters(
+                        in: .whitespacesAndNewlines).isEmpty {
+                        return meta
+                    }
+                    if fallbackMeta == nil { fallbackMeta = meta }
+                    lastError = FallbackScrapeError(
+                        source: source,
+                        reason: "DMM 页面未解析到片商")
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    lastError = error
+                    continue
+                }
             }
         }
+        // 元数据兜底不丢：全变体都没片商时返回首个对上番号的
+        // DMM 结果（片商链会因 maker 空继续问下一源）。
+        if let fallbackMeta { return fallbackMeta }
         throw lastError
     }
 
@@ -976,8 +1004,7 @@ enum FallbackScrapers {
                 "発売日", "配信開始日", "配信日", "发行日期", "發行日期", "Release Date",
             ]),
             duration: infoValue(html, labels: ["収録時間", "收录时间", "時長", "时长", "Duration"]),
-            maker: infoLinkText(html, labels: ["メーカー", "制作商", "製作商", "片商", "レーベル"])
-                ?? makerDefault,
+            maker: makerValue(html) ?? makerDefault,
             series: infoLinkText(html, labels: ["シリーズ", "系列"]),
             tags: dedupe(infoLinks(html, labels: ["ジャンル", "类别", "類別", "标签", "標籤"])),
             rating: nil,
@@ -1042,6 +1069,39 @@ enum FallbackScrapers {
     }
 
     // MARK: - 解析工具
+
+    /// 片商取值（2.8.8）：信息行链接 → 信息行文本 → 页面内嵌
+    /// JSON 的 maker/label 字段。DMM 新版页片商常在内嵌数据里，
+    /// 只抓链接文本会漏（SONE-520 详情无片商根源之一）。
+    private static func makerValue(_ html: String) -> String? {
+        let labels = ["メーカー", "レーベル", "制作商", "製作商",
+                      "片商", "Maker", "Studio", "Label"]
+        if let linked = infoLinkText(html, labels: labels),
+           !linked.isEmpty {
+            return linked
+        }
+        if let value = infoValue(html, labels: labels),
+           !value.isEmpty, value.count <= 60 {
+            return value
+        }
+        for key in ["maker_name_ja", "maker_name", "makerName",
+                    "maker", "label_name_ja", "label_name",
+                    "labelName", "label"] {
+            let pattern = "\"\(key)\"\\s*:\\s*\"([^\"]{1,60})\""
+            if let raw = JavDBScraper.firstCapture(
+                pattern: pattern, in: html) {
+                let text = JavDBScraper.stripTags(raw)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                // 排除明显不是片商名的 JSON 值（URL/布尔/纯数字）。
+                if !text.isEmpty, !text.contains("http"),
+                   text.range(of: #"^[0-9]+$"#,
+                              options: .regularExpression) == nil {
+                    return text
+                }
+            }
+        }
+        return nil
+    }
 
     /// 信息行取值：兼容 <span class="header">标签:</span> 值、
     /// <th>标签</th><td>值</td>、标签：值 等常见结构。

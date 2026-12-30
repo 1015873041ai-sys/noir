@@ -1137,9 +1137,13 @@ struct EntryGridView: View {
                 store.scrapeStillsAndStudio(entryIDs: selectedCodes)
                 exitSelection()
             }
+            Button("JavDB手动刮剧照") {
+                store.manualJavDBStills(entryIDs: selectedCodes)
+                exitSelection()
+            }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("全量刮削只刮所选影片的剧照和片商，刮完归类进片商。")
+            Text("先全量刮削走正常渠道，没刮到的会列清单；再选中那些手动 JavDB 刮剧照。")
         }
         .confirmationDialog(
             "删除所选 \(selectedCodes.count) 部影片？",

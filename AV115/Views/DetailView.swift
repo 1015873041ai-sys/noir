@@ -484,7 +484,8 @@ struct DetailView: View {
             rows.append(("时长", duration))
         }
         if let maker = metadata.maker, !maker.isEmpty {
-            rows.append(("片商", maker))
+            // 详情片商与首页片商行同口径：别名归一官网显示名。
+            rows.append(("片商", StudioBrand.canonicalName(maker)))
         }
         if let series = metadata.series, !series.isEmpty {
             rows.append(("系列", series))
