@@ -209,19 +209,7 @@ enum FallbackScrapers {
             detailURL: detailURL,
             scrapedAt: Date(),
             source: source,
-            coverReferer: detailURL,
-            stillURLs: extractStills(html: html, base: "https://www.javbus.com"))
-    }
-
-    /// 剧照提取：页面里 sample/jp-/ps- 类图片，限20张去重。
-    static func extractStills(html: String, base: String) -> [String]? {
-        let matches = JavDBScraper.regexMatches(
-            pattern: #"<img[^>]+(?:src|data-src|data-original)="([^"]+(?:sample|jp-\d+|still)[^"]*\.(?:jpg|jpeg|webp)[^"]*)""#,
-            in: html, options: [.caseInsensitive])
-        let urls = dedupe(matches.compactMap {
-            $0.count > 1 ? absoluteURL($0[1], base: base) : nil
-        })
-        return urls.isEmpty ? nil : Array(urls.prefix(20))
+            coverReferer: detailURL)
     }
 
     // MARK: - JAV321
@@ -428,9 +416,7 @@ enum FallbackScrapers {
             detailURL: urlString,
             scrapedAt: Date(),
             source: source,
-            coverReferer: urlString,
-            stillURLs: extractStills(html: html, base: "https://adult.contents.fc2.com"),
-            seller: seller)
+            coverReferer: urlString)
     }
 
     // MARK: - 番号形态判定

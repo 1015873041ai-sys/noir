@@ -84,7 +84,7 @@ extension LibraryStore {
             magic: KinoBackupManifest.magicValue,
             formatVersion: KinoBackupManifest.currentFormatVersion,
             exportedAt: Date(),
-            appVersion: "2.7.4",
+            appVersion: "2.8.3",
             entries: backupEntries,
             unrecognizedFiles: unrecognizedFiles,
             uncategorizedFolders: uncategorizedFolders,
@@ -97,6 +97,7 @@ extension LibraryStore {
                     size: $0.size, modifiedAt: $0.modifiedAt)
             },
             actressProfiles: profiles,
+            followedNewReleases: FollowedReleaseStore.load(),
             customAvatars: avatarFiles.map {
                 KinoBackupManifest.CoverInfo(
                     key: $0.key, fileName: "\($0.key).jpg",
@@ -366,6 +367,9 @@ extension LibraryStore {
         _ manifest: KinoBackupManifest,
         stagingAvatars: URL
     ) -> (applied: Int, actresses: Int, performers: Int, restoredAvatars: Int, skipped: Int) {
+        if let releases = manifest.followedNewReleases {
+            FollowedReleaseStore.save(releases)
+        }
         guard let backupProfiles = manifest.actressProfiles
         else { return (0, 0, 0, 0, 0) }
         var avatarInfoByKey: [String: KinoBackupManifest.CoverInfo]

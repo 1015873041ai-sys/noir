@@ -69,7 +69,7 @@ struct LibraryView: View {
                                     identifiedEntries,
                                     screenWidth: geometry.size.width)
                                     .padding(.bottom, 20)
-                                studioSection
+                                StudioRowView()
                                     .padding(.bottom, 20)
                                 genreSection(groups, screenWidth: geometry.size.width)
                             }
@@ -113,6 +113,29 @@ struct LibraryView: View {
             .disabled(store.identifiedEntries.isEmpty)
             .accessibilityLabel("随机播放")
             Spacer()
+            NavigationLink {
+                FollowedReleasesView()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "bell.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .liquidGlass(in: Circle())
+                    let newCount = FollowedReleaseStore.load().count
+                    if newCount > 0 {
+                        Text("\(newCount)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.red, in: Capsule())
+                    }
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(PressScaleButtonStyle())
+            .accessibilityLabel("关注新作")
             NavigationLink {
                 // 搜索结果跟随首页排序（与识别影片行/内页
                 // 同一绑定），搜索页不设自己的排序。
@@ -216,9 +239,11 @@ struct LibraryView: View {
         screenWidth: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeaderLink(title: "继续观看",
+            SectionHeaderLink(title: "最近观看",
                               count: watching.count) {
-                WatchHistoryView()
+                EntryGridView(title: "最近观看",
+                              entries: watching.map { $0.entry },
+                              sortStorageKey: "recent")
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 // LazyHStack：只创建可见卡片。此前普通 HStack
@@ -413,39 +438,6 @@ struct LibraryView: View {
                 store.clearProgress(code: entry.id)
             } label: {
                 Label("清除播放进度", systemImage: "trash")
-            }
-        }
-    }
-
-    // MARK: 片商分类（2.9.0）
-
-    @ViewBuilder
-    private var studioSection: some View {
-        let studios = store.studioGroups
-        if !studios.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionHeaderLink(title: "片商", count: studios.count) {
-                    StudioListView()
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(studios, id: \.value) { group in
-                            NavigationLink {
-                                EntryGridView(
-                                    title: group.value,
-                                    entries: group.entries,
-                                    sortStorageKey: "studio:\(group.value)")
-                            } label: {
-                                StudioCardView(
-                                    studio: group.value,
-                                    count: group.entries.count)
-                                    .frame(width: 190)
-                            }
-                            .buttonStyle(PressScaleButtonStyle(scale: 0.98))
-                        }
-                    }
-                    .padding(.horizontal, AppTheme.pagePadding)
-                }
             }
         }
     }
@@ -910,6 +902,7 @@ struct EntryGridView: View {
     @State private var showDeleteConfirm = false
     @State private var singleDeleteCode: String?
     @State private var showMovePicker = false
+    @State private var showScrapeOptions = false
     /// 演员归类来源令牌：完成通知凭它认领本页。
     @State private var classifyToken = UUID()
     @State private var showCreateFolder = false
@@ -1150,6 +1143,27 @@ struct EntryGridView: View {
                    value: displayed.map { $0.id })
         .animation(AppAnimation.standard,
                    value: currentSortOrder)
+        .confirmationDialog(
+            "刮削所选 \(selectedCodes.count) 部",
+            isPresented: $showScrapeOptions,
+            titleVisibility: .visible
+        ) {
+            Button("JavDB 刮削") {
+                store.batchJavDBScrape(entryIDs: selectedCodes)
+                exitSelection()
+            }
+            Button("截取高清帧") {
+                store.startBatchFrameCovers(entryIDs: selectedCodes)
+                exitSelection()
+            }
+            Button("全量刮削（剧照和片商）") {
+                store.scrapeStillsAndStudio(entryIDs: selectedCodes)
+                exitSelection()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("全量刮削只刮所选影片的剧照和片商，刮完归类进片商。")
+        }
         .confirmationDialog(
             "删除所选 \(selectedCodes.count) 部影片？",
             isPresented: $showDeleteConfirm,
@@ -1407,6 +1421,11 @@ struct EntryGridView: View {
                     store.beginClassification(
                         codes: selectedCodes,
                         sourceToken: classifyToken)
+                }
+                selectionPillButton(
+                    title: "刮削", systemImage: "sparkles",
+                    disabled: selectedCodes.isEmpty) {
+                    showScrapeOptions = true
                 }
                 selectionPillButton(
                     title: "删除", systemImage: "trash",

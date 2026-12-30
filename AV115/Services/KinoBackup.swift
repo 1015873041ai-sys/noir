@@ -44,6 +44,8 @@ struct KinoBackupManifest: Codable {
     /// 自定义头像图片索引（包内 Avatars/ 下）。
     /// 旧备份无此字段即无自定义头像可同步。
     var customAvatars: [CoverInfo]? = nil
+    /// 关注新作缓存（2.8.3）。旧备份无此字段。
+    var followedNewReleases: [FollowedNewRelease]? = nil
 
     struct CoverInfo: Codable {
         /// CoverCache 缓存键（番号 / 番号-thumb / 番号-115 /

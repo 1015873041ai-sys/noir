@@ -203,11 +203,10 @@ struct MovieMetadata: Codable, Hashable {
     /// （见 LibraryStore.syncLeadActressAvatars），启动不偷跑、
     /// 不整部重刮，其余元数据不动。
     var actressInfoVersion: Int? = nil
-    /// 官方剧照 URL 列表（2.9.0 多源补刮补齐，详情页懒加载）。
-    /// 旧缓存/旧备份无此字段，Optional 兼容解码。
+    /// 高清剧照 URL 列表（2.8.3）。旧缓存/旧备份无此字段。
     var stillURLs: [String]? = nil
-    /// FC2 卖家（2.9.0 分类刮削补齐）。旧数据无此字段。
-    var seller: String? = nil
+    /// 剧照来源渠道（DMM/JavDB/JavBus/片商官网/r18.dev）。
+    var stillSource: String? = nil
 
     /// 文件名兜底条目的来源标记：导入后刮削不到时标题直接用
     /// 视频文件名、封面用 115 生成图（无则占位），条目正常进
@@ -303,19 +302,6 @@ struct LibraryEntry: Identifiable, Codable, Equatable {
     var isCheckExtracted: Bool? = nil
 
     var checkExtracted: Bool { isCheckExtracted == true }
-
-    /// 手动封面标记（2.9.0）：手动匹配/手动换封面时置 true。
-    /// 全量重刮与增量补刮默认跳过封面替换，只补其他字段；
-    /// 设置里打开「重刮时也替换手动封面」才允许替换。
-    /// 旧缓存/旧备份无此字段，Optional 兼容解码；
-    /// 手动匹配/115封面/截帧封面即使无标记也按手动封面保护。
-    var isManualCover: Bool? = nil
-
-    var hasManualCover: Bool {
-        isManualCover == true || manuallyMatched
-            || preferredPan115CoverFileID != nil
-            || frameCoverFileID != nil
-    }
 
     /// 女优分类归属：手动归类优先，其次实际主演。
     var effectiveCategoryActress: String? {
@@ -539,12 +525,9 @@ struct ActressProfile: Codable, Hashable, Identifiable {
     var category: ActressProfileCategory = .actress
     var categoryChosen: Bool = false
     var customAvatarKey: String? = nil
+    /// 是否关注新作（2.8.3，手动关注）。旧数据无此字段。
+    var isFollowed: Bool? = nil
     var updatedAt: Date = Date()
-    /// 演员资料自动补（2.9.0）：别名/事务所/头像候选。
-    /// 自定义头像优先，候选不覆盖手动头像。旧数据无此字段。
-    var aliases: [String]? = nil
-    var agency: String? = nil
-    var avatarCandidates: [String]? = nil
     var id: String { name }
 }
 
