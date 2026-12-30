@@ -751,23 +751,11 @@ enum StillImageLoader {
         c.totalCostLimit = 400 * 1024 * 1024
         return c
     }()
-    private static let lock = NSLock()
-    private static var inflight: [String: Task<UIImage?, Never>] = [:]
     static func load(_ urlString: String) async -> UIImage? {
         if let hit = cache.object(forKey: urlString as NSString) {
             return hit
         }
-        lock.lock()
-        if let task = inflight[urlString] {
-            lock.unlock()
-            return await task.value
-        }
-        let task = Task<UIImage?, Never> { await fetch(urlString) }
-        inflight[urlString] = task
-        lock.unlock()
-        let image = await task.value
-        lock.lock(); inflight[urlString] = nil; lock.unlock()
-        return image
+        return await fetch(urlString)
     }
     private static func fetch(_ urlString: String) async -> UIImage? {
         guard let url = URL(string: urlString),
