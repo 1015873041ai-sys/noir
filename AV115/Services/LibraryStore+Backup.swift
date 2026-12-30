@@ -97,12 +97,12 @@ extension LibraryStore {
                     size: $0.size, modifiedAt: $0.modifiedAt)
             },
             actressProfiles: profiles,
-            followedNewReleases: FollowedReleaseStore.load(),
             customAvatars: avatarFiles.map {
                 KinoBackupManifest.CoverInfo(
                     key: $0.key, fileName: "\($0.key).jpg",
                     size: $0.size, modifiedAt: $0.modifiedAt)
-            })
+            },
+            followedNewReleases: FollowedReleaseStore.load())
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
