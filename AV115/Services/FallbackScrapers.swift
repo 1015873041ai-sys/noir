@@ -301,7 +301,7 @@ enum FallbackScrapers {
         guard let url = URL(string: "https://www.jav321.com/search") else {
             throw FallbackScrapeError(source: source, reason: "URL 无效")
         }
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpMethod = "POST"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -664,51 +664,45 @@ enum FallbackScrapers {
         guard let cid = contentID(from: code) else {
             throw FallbackScrapeError(source: source, reason: "非标准番号")
         }
-        // content_id 变体与剧照链一致六种（2.8.8 补齐，原只试
-        // 两种，片商链问 DMM 时容易漏）；数字版详情先行，
-        // DVD 版（mono）兜底老片。页面番号严格校验在
+        // 2.8.9：六种 cid 变体 × 数字/DVD 两版并行问（原串行
+        // 12 个页面逐个等超时，是一个一分钟的主因）。按变体
+        // 优先序取第一个带片商的结果；页面番号严格校验在
         // parseGeneric，变体试错不会串片。
-        var lastError: Error = FallbackScrapeError(source: source, reason: "未找到番号 \(code)")
-        var fallbackMeta: MovieMetadata?
         let variants = [cid, "1" + cid, "h_118" + cid,
                         "118" + cid, "2" + cid, "6" + cid]
+        var urls: [String] = []
         for variant in variants {
-            for urlString in [
-                "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=\(variant)/",
-                "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=\(variant)/",
-            ] {
-                do {
-                    let html = try await fetchHTML(
+            urls.append("https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=\(variant)/")
+            urls.append("https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=\(variant)/")
+        }
+        let results = await withTaskGroup(
+            of: (Int, MovieMetadata?).self
+        ) { group in
+            for (i, urlString) in urls.enumerated() {
+                group.addTask {
+                    guard let html = try? await fetchHTML(
                         urlString: urlString, source: source,
                         referer: "https://www.dmm.co.jp/",
-                        cookie: "age_check_done=1; ckcy=1")
-                    let meta = try parseGeneric(
-                        html: html, code: code, source: source,
-                        detailURL: urlString,
-                        base: "https://www.dmm.co.jp")
-                    // 片商链靠 maker：本页没解析出片商就继续试
-                    // 下一变体/版式，不拿空片商当成功返回。
-                    if let maker = meta.maker,
-                       !maker.trimmingCharacters(
-                        in: .whitespacesAndNewlines).isEmpty {
-                        return meta
-                    }
-                    if fallbackMeta == nil { fallbackMeta = meta }
-                    lastError = FallbackScrapeError(
-                        source: source,
-                        reason: "DMM 页面未解析到片商")
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    lastError = error
-                    continue
+                        cookie: "age_check_done=1; ckcy=1"),
+                          let meta = try? parseGeneric(
+                            html: html, code: code, source: source,
+                            detailURL: urlString,
+                            base: "https://www.dmm.co.jp")
+                    else { return (i, nil) }
+                    return (i, meta)
                 }
             }
+            var collected: [(Int, MovieMetadata?)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }
         }
-        // 元数据兜底不丢：全变体都没片商时返回首个对上番号的
-        // DMM 结果（片商链会因 maker 空继续问下一源）。
-        if let fallbackMeta { return fallbackMeta }
-        throw lastError
+        let metas = results.compactMap { $0.1 }
+        if let withMaker = metas.first(where: {
+            !($0.maker ?? "").trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty
+        }) { return withMaker }
+        if let first = metas.first { return first }
+        throw FallbackScrapeError(source: source, reason: "未找到番号 \(code)")
     }
 
     // MARK: - MGStage 官网
@@ -1022,7 +1016,7 @@ enum FallbackScrapers {
         guard let url = URL(string: urlString) else {
             throw FallbackScrapeError(source: source, reason: "URL 无效")
         }
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7",
                          forHTTPHeaderField: "Accept-Language")

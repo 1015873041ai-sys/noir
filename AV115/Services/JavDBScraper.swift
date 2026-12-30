@@ -141,7 +141,7 @@ struct JavDBScraper {
         guard let url = URL(string: Self.baseURL + path) else {
             throw JavDBError.parseFailed("URL 无效：\(path)")
         }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")

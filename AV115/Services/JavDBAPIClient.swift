@@ -371,7 +371,7 @@ actor JavDBAPIClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = 10
         if method == "POST" {
             request.httpBody = body
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -398,7 +398,7 @@ actor JavDBAPIClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 10
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         applySignature(to: &request, id: Self.appKeyID, secret: Self.appKey,
                        method: "POST", path: path, query: "", body: Data())

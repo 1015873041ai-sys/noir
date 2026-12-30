@@ -5,7 +5,8 @@ import UIKit
 // 2.8.4 的 MGStage/DUGA/JavBus/JavDB 剧照渠道已彻底撤掉
 // （串片、不高清、全归 MGStage）。
 // 硬规矩：刮不到不显示绝不瞎加；刮到的必须和番号对上；
-// 片商没手动全量刮削确认不进分类，不许自己同步。
+// 2.8.9：库里已有 maker 直接进片商标签行（用户已匹配到的才有
+// maker，未匹配空着不瞎加），不要求手动确认、不靠 IP。
 
 struct FollowedNewRelease: Codable, Identifiable, Hashable {
     var actress: String
@@ -311,20 +312,30 @@ struct StudioLogoView: View {
 }
 
 extension LibraryStore {
-    /// 片商分类只统计用户手动全量刮削确认过的条目
-    /// （studioConfirmed），旧 maker 不直接进分类。
+    /// 片商标签行（2.8.9 一次解决不显示）：库里已有 maker
+    /// 直接分组显示，别名归一、官网 logo 白底卡，不要求
+    /// studioConfirmed、不靠 IP 重新刮。没匹配到的条目 maker
+    /// 为空，不进任何片商、不瞎加。手动刮削确认过的片商
+    /// 排前面，其余按部数排。
     var studioGroups: [(value: String, entries: [LibraryEntry])] {
         var dict: [String: [LibraryEntry]] = [:]
+        var confirmed: [String: Int] = [:]
         for entry in visibleEntries {
-            guard entry.metadata?.studioConfirmed == true
-            else { continue }
             let maker = StudioBrand.canonicalName(
                 entry.metadata?.maker ?? "")
             guard !maker.isEmpty else { continue }
             dict[maker, default: []].append(entry)
+            if entry.metadata?.studioConfirmed == true {
+                confirmed[maker, default: 0] += 1
+            }
         }
         return dict.map { (value: $0.key, entries: $0.value) }
-            .sorted { $0.entries.count > $1.entries.count }
+            .sorted {
+                let a = confirmed[$0.value] ?? 0
+                let b = confirmed[$1.value] ?? 0
+                if (a > 0) != (b > 0) { return a > 0 }
+                return $0.entries.count > $1.entries.count
+            }
     }
 
     /// 全量刮削（所选）：只刮剧照和片商，刮完按片商归类。
@@ -341,73 +352,92 @@ extension LibraryStore {
             var stillOK = 0
             var studioOK = 0
             var missed: [String] = []
-            for id in ids {
+            // 2.8.9 并发 4 部：渠道并行+短超时，一个不再一分钟。
+            // 每部独立番号核对，结果按原序回填，不串片。
+            var cursor = 0
+            while cursor < ids.count {
                 if !isScraping { break }
-                guard let entry = entry(code: id) else {
-                    done += 1; continue
+                let chunk = Array(ids[cursor..<min(cursor + 4, ids.count)])
+                cursor += chunk.count
+                var jobs: [(id: String, code: String)] = []
+                for id in chunk {
+                    if let entry = entry(code: id) {
+                        jobs.append((id, entry.code))
+                    } else { done += 1 }
                 }
-                progressText = "全量刮削 \(entry.code)（\(done + 1)/\(ids.count)）"
-                let result = await StillScraper.scrape(code: entry.code)
-                if let index = entryIndex(identityOrCode: id) {
-                    if entries[index].metadata == nil {
-                        entries[index].metadata = MovieMetadata(
-                            code: entry.code, title: entry.code,
-                            coverURL: nil, actresses: [],
-                            releaseDate: nil, duration: nil,
-                            maker: result.maker, series: nil,
-                            tags: [], rating: nil, detailURL: nil,
-                            scrapedAt: Date(),
-                            stillURLs: result.stills,
-                            stillSource: result.source,
-                            studioConfirmed: result.maker != nil
-                                ? true : nil,
-                            studioSource: result.makerSource)
-                    } else {
-                        if let stills = result.stills, !stills.isEmpty {
-                            entries[index].metadata?.stillURLs = stills
-                            entries[index].metadata?.stillSource =
-                                result.source
+                progressText = "全量刮削（\(done)/\(ids.count)）"
+                    + (jobs.first.map { " \($0.code)" } ?? "")
+                let results = await withTaskGroup(
+                    of: (Int, StillScraper.Result).self
+                ) { group in
+                    for (offset, job) in jobs.enumerated() {
+                        group.addTask {
+                            (offset, await StillScraper.scrape(code: job.code))
+                        }
+                    }
+                    var collected: [(Int, StillScraper.Result)] = []
+                    for await item in group { collected.append(item) }
+                    return collected.sorted { $0.0 < $1.0 }
+                }
+                for (offset, result) in results {
+                    let job = jobs[offset]
+                    if let index = entryIndex(identityOrCode: job.id) {
+                        if entries[index].metadata == nil {
+                            entries[index].metadata = MovieMetadata(
+                                code: job.code, title: job.code,
+                                coverURL: nil, actresses: [],
+                                releaseDate: nil, duration: nil,
+                                maker: result.maker, series: nil,
+                                tags: [], rating: nil, detailURL: nil,
+                                scrapedAt: Date(),
+                                stillURLs: result.stills,
+                                stillSource: result.source,
+                                studioConfirmed: result.maker != nil
+                                    ? true : nil,
+                                studioSource: result.makerSource)
                         } else {
-                            // 刮不到不显示：清掉旧占位/失效图，
-                            // 不拿白图凑数。
-                            let old = entries[index].metadata?
-                                .stillURLs ?? []
-                            let real = old.filter {
-                                !$0.contains("now_printing")
+                            if let stills = result.stills, !stills.isEmpty {
+                                entries[index].metadata?.stillURLs = stills
+                                entries[index].metadata?.stillSource =
+                                    result.source
+                            } else {
+                                let old = entries[index].metadata?
+                                    .stillURLs ?? []
+                                let real = old.filter {
+                                    !$0.contains("now_printing")
+                                }
+                                entries[index].metadata?.stillURLs =
+                                    real.isEmpty ? nil : real
+                                if real.isEmpty {
+                                    entries[index].metadata?
+                                        .stillSource = nil
+                                }
                             }
-                            entries[index].metadata?.stillURLs =
-                                real.isEmpty ? nil : real
-                            if real.isEmpty {
-                                entries[index].metadata?
-                                    .stillSource = nil
+                            if let maker = result.maker, !maker.isEmpty {
+                                let oldMaker = entries[index].metadata?
+                                    .maker ?? ""
+                                let wasConfirmed = entries[index]
+                                    .metadata?.studioConfirmed == true
+                                if oldMaker.isEmpty || !wasConfirmed
+                                    || StudioBrand.canonicalName(oldMaker)
+                                        == StudioBrand.canonicalName(maker) {
+                                    entries[index].metadata?.maker = maker
+                                    entries[index].metadata?
+                                        .studioConfirmed = true
+                                    entries[index].metadata?
+                                        .studioSource = result.makerSource
+                                }
                             }
                         }
-                        if let maker = result.maker, !maker.isEmpty {
-                            let oldMaker = entries[index].metadata?
-                                .maker ?? ""
-                            let wasConfirmed = entries[index]
-                                .metadata?.studioConfirmed == true
-                            // 只填空不覆盖已确认片商
-                            if oldMaker.isEmpty || !wasConfirmed
-                                || oldMaker == maker {
-                                entries[index].metadata?.maker = maker
-                                entries[index].metadata?
-                                    .studioConfirmed = true
-                                entries[index].metadata?
-                                    .studioSource = result.makerSource
-                            }
-                        }
+                        if !(result.stills ?? []).isEmpty {
+                            stillOK += 1
+                        } else { missed.append(job.code) }
+                        if !(result.maker ?? "").isEmpty { studioOK += 1 }
                     }
-                    if !(result.stills ?? []).isEmpty {
-                        stillOK += 1
-                    } else {
-                        missed.append(entry.code)
-                    }
-                    if !(result.maker ?? "").isEmpty { studioOK += 1 }
+                    done += 1
                 }
-                done += 1
-                if done % 5 == 0 { saveCache() }
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                saveCache()
+                progressText = "全量刮削（\(done)/\(ids.count)）"
             }
             saveCache()
             isScraping = false
@@ -430,33 +460,61 @@ extension LibraryStore {
         Task { @MainActor in
             var done = 0
             var ok = 0
-            for id in ids {
+            // 2.8.9 并发 3 部 + JavDB 刮到的 maker 直接标确认进标签。
+            var cursor = 0
+            while cursor < ids.count {
                 if !isScraping { break }
-                guard let entry = entry(code: id) else {
-                    done += 1; continue
+                let chunk = Array(ids[cursor..<min(cursor + 3, ids.count)])
+                cursor += chunk.count
+                var jobs: [(id: String, code: String)] = []
+                for id in chunk {
+                    if let entry = entry(code: id) {
+                        jobs.append((id, entry.code))
+                    } else { done += 1 }
                 }
-                progressText = "JavDB 刮削 \(entry.code)（\(done + 1)/\(ids.count)）"
-                if let fresh = try? await scrapeOne(
-                    code: entry.code, downloadCovers: false),
-                   let index = entryIndex(identityOrCode: id) {
-                    let old = entries[index].metadata
-                    var merged = fresh
-                    if (merged.stillURLs ?? []).isEmpty {
-                        merged.stillURLs = old?.stillURLs
-                        merged.stillSource = old?.stillSource
+                progressText = "JavDB 刮削（\(done)/\(ids.count)）"
+                let results = await withTaskGroup(
+                    of: (Int, MovieMetadata?).self
+                ) { group in
+                    for (offset, job) in jobs.enumerated() {
+                        group.addTask { @MainActor in
+                            (offset, try? await self.scrapeOne(
+                                code: job.code, downloadCovers: false))
+                        }
                     }
-                    if merged.studioConfirmed != true,
-                       old?.studioConfirmed == true {
-                        merged.maker = old?.maker ?? merged.maker
-                        merged.studioConfirmed = true
-                        merged.studioSource = old?.studioSource
-                    }
-                    entries[index].metadata = merged
-                    entries[index].state = .success
-                    ok += 1
+                    var collected: [(Int, MovieMetadata?)] = []
+                    for await item in group { collected.append(item) }
+                    return collected.sorted { $0.0 < $1.0 }
                 }
-                done += 1
-                if done % 5 == 0 { saveCache() }
+                for (offset, fresh) in results {
+                    let job = jobs[offset]
+                    if let fresh,
+                       let index = entryIndex(identityOrCode: job.id) {
+                        let old = entries[index].metadata
+                        var merged = fresh
+                        if (merged.stillURLs ?? []).isEmpty {
+                            merged.stillURLs = old?.stillURLs
+                            merged.stillSource = old?.stillSource
+                        }
+                        if old?.studioConfirmed == true,
+                           let oldMaker = old?.maker, !oldMaker.isEmpty {
+                            // 手动确认优先，不被 JavDB 覆盖。
+                            merged.maker = oldMaker
+                            merged.studioConfirmed = true
+                            merged.studioSource = old?.studioSource
+                        } else if let maker = merged.maker,
+                                  !maker.isEmpty {
+                            merged.maker = StudioBrand.canonicalName(maker)
+                            merged.studioConfirmed = true
+                            merged.studioSource = merged.source ?? "JavDB"
+                        }
+                        entries[index].metadata = merged
+                        entries[index].state = .success
+                        ok += 1
+                    }
+                    done += 1
+                }
+                saveCache()
             }
             saveCache()
             isScraping = false
@@ -512,7 +570,6 @@ extension LibraryStore {
                 }
                 done += 1
                 if done % 5 == 0 { saveCache() }
-                try? await Task.sleep(nanoseconds: 600_000_000)
             }
             saveCache()
             isScraping = false
@@ -537,7 +594,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 enum StillHTTP {
     static let noRedirectSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForRequest = 6
         return URLSession(configuration: config,
                           delegate: NoRedirectDelegate(),
                           delegateQueue: nil)
@@ -574,7 +631,7 @@ enum StillHTTP {
               !urlString.contains("now_printing")
         else { return false }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 8
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
         if let referer {
@@ -594,7 +651,7 @@ enum StillHTTP {
                           cookie: String? = nil) async -> String? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 8
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7",
                          forHTTPHeaderField: "Accept-Language")
@@ -629,37 +686,63 @@ enum StillScraper {
     /// 片商官网优先，社区源双源一致才信，取不到空着绝不默认填。
     static func scrape(code: String) async -> Result {
         let kind = FallbackScrapers.codeKind(code)
-        var stills: [String]?
-        var source: String?
-        switch kind {
-        case .fc2, .uncensored:
-            stills = nil
-        case .amateur:
-            stills = await mgstageDirectStills(code: code)
-            if stills == nil {
-                stills = await mgstagePageStills(code: code)
-            }
-            source = stills == nil ? nil : "MGStage 官网"
-        case .censored:
-            stills = await dmmStills(code: code)
-            source = stills == nil ? nil : "DMM"
-            if stills == nil {
-                stills = await mgstageDirectStills(code: code)
-                if stills == nil {
-                    stills = await mgstagePageStills(code: code)
-                }
-                source = stills == nil ? nil : "MGStage 官网"
-            }
-            if stills == nil {
-                // 多家补漏：r18.dev 目录剧照（番号严格核对）
-                stills = await r18Stills(code: code)
-                source = stills == nil ? nil : "r18.dev"
-            }
-        }
-        let m = await makerChain(code: code, kind: kind)
+        // 2.8.9：剧照链与片商链并行，不再串行等超时。
+        async let stillsTask = stillsChain(code: code, kind: kind)
+        async let makerTask = makerChain(code: code, kind: kind)
+        let (stills, source) = await stillsTask
+        let m = await makerTask
         return Result(stills: (stills?.isEmpty == false) ? stills : nil,
                       source: (stills?.isEmpty == false) ? source : nil,
                       maker: m?.name, makerSource: m?.source)
+    }
+
+    private static func stillsChain(
+        code: String, kind: FallbackScrapers.CodeKind
+    ) async -> ([String]?, String?) {
+        switch kind {
+        case .fc2, .uncensored:
+            return (nil, nil)
+        case .amateur:
+            var stills = await mgstageDirectStills(code: code)
+            if stills == nil {
+                stills = await mgstagePageStills(code: code)
+            }
+            return (stills, stills == nil ? nil : "MGStage 官网")
+        case .censored:
+            // DMM 与 MGStage 直链并行，DMM 优先（官网高清）。
+            async let dmm = dmmStills(code: code)
+            async let mgs = mgstageDirectStills(code: code)
+            if let stills = await dmm { return (stills, "DMM") }
+            if let stills = await mgs { return (stills, "MGStage 官网") }
+            if let stills = await mgstagePageStills(code: code) {
+                return (stills, "MGStage 官网")
+            }
+            let stills = await r18Stills(code: code)
+            return (stills, stills == nil ? nil : "r18.dev")
+        }
+    }
+
+    /// 一组图片 URL 并行验真，返回从头连续验过的那段
+    /// （中间缺一张就截断，不拿后面的凑）。
+    private static func verifiedPrefix(
+        _ urls: [String], referer: String
+    ) async -> [String] {
+        let flags = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, url) in urls.enumerated() {
+                group.addTask {
+                    (i, await StillHTTP.imageExists(url, referer: referer))
+                }
+            }
+            var collected: [(Int, Bool)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }.map { $0.1 }
+        }
+        var out: [String] = []
+        for (url, ok) in zip(urls, flags) {
+            guard ok else { break }
+            out.append(url)
+        }
+        return out
     }
 
     /// DMM：cid 与 1+cid 两种拼法，jp-1 验真后逐张验，
@@ -667,25 +750,31 @@ enum StillScraper {
     private static func dmmStills(code: String) async -> [String]? {
         guard let cid = FallbackScrapers.contentID(from: code)
         else { return nil }
-        for variant in [cid, "1" + cid, "h_118" + cid,
-                        "118" + cid, "2" + cid, "6" + cid] {
-            let first = "https://pics.dmm.co.jp/digital/video/"
-                + "\(variant)/\(variant)jp-1.jpg"
-            guard await StillHTTP.imageExists(
-                first, referer: "https://www.dmm.co.jp/")
-            else { continue }
-            var stills = [first]
-            for n in 2...12 {
-                let url = "https://pics.dmm.co.jp/digital/video/"
-                    + "\(variant)/\(variant)jp-\(n).jpg"
-                if await StillHTTP.imageExists(
-                    url, referer: "https://www.dmm.co.jp/") {
-                    stills.append(url)
-                } else { break }
+        let variants = [cid, "1" + cid, "h_118" + cid,
+                        "118" + cid, "2" + cid, "6" + cid]
+        // 六种 cid 拼法并行验首图，按原优先序取第一个真图。
+        let hits = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, variant) in variants.enumerated() {
+                group.addTask {
+                    let first = "https://pics.dmm.co.jp/digital/video/"
+                        + "\(variant)/\(variant)jp-1.jpg"
+                    return (i, await StillHTTP.imageExists(
+                        first, referer: "https://www.dmm.co.jp/"))
+                }
             }
-            return stills
+            var collected: [(Int, Bool)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }
         }
-        return nil
+        guard let hit = hits.first(where: { $0.1 }) else { return nil }
+        let variant = variants[hit.0]
+        let urls = (1...12).map {
+            "https://pics.dmm.co.jp/digital/video/"
+                + "\(variant)/\(variant)jp-\($0).jpg"
+        }
+        let stills = await verifiedPrefix(
+            urls, referer: "https://www.dmm.co.jp/")
+        return stills.isEmpty ? nil : stills
     }
 
     /// r18.dev 剧照补漏：目录 JSON 的 sample 图，
@@ -731,24 +820,29 @@ enum StillScraper {
         for extra in ["prestige", "shirouto", "nanpatv", "mgstage",
                       "realworks", "hmp", "bibian"]
         where !segments.contains(extra) { segments.append(extra) }
-        for segment in segments {
-            let first = "https://image.mgstage.com/images/\(segment)/"
-                + "\(label)/\(number)/cap_e_0_\(fileCode).jpg"
-            guard await StillHTTP.imageExists(
-                first, referer: "https://www.mgstage.com/")
-            else { continue }
-            var stills = [first]
-            for n in 1...19 {
-                let url = "https://image.mgstage.com/images/\(segment)/"
-                    + "\(label)/\(number)/cap_e_\(n)_\(fileCode).jpg"
-                if await StillHTTP.imageExists(
-                    url, referer: "https://www.mgstage.com/") {
-                    stills.append(url)
-                } else { break }
+        // maker 段并行验首图（错段 403 不串片），按优先序取。
+        let hits = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, segment) in segments.enumerated() {
+                group.addTask {
+                    let first = "https://image.mgstage.com/images/\(segment)/"
+                        + "\(label)/\(number)/cap_e_0_\(fileCode).jpg"
+                    return (i, await StillHTTP.imageExists(
+                        first, referer: "https://www.mgstage.com/"))
+                }
             }
-            return stills
+            var collected: [(Int, Bool)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }
         }
-        return nil
+        guard let hit = hits.first(where: { $0.1 }) else { return nil }
+        let segment = segments[hit.0]
+        let urls = (0...19).map {
+            "https://image.mgstage.com/images/\(segment)/"
+                + "\(label)/\(number)/cap_e_\($0)_\(fileCode).jpg"
+        }
+        let stills = await verifiedPrefix(
+            urls, referer: "https://www.mgstage.com/")
+        return stills.isEmpty ? nil : stills
     }
 
     /// MGStage 商品页：只收 href 里含本番号的 sample 图，
@@ -780,9 +874,6 @@ enum StillScraper {
         let officials: [FallbackSource]
         switch kind {
         case .censored:
-            // 2.8.8：有码片商先问 DMM/FANZA 官网（SONE-520
-            // 剧照 DMM 有、片商却没问 DMM 是详情无片商根源），
-            // 再 r18.dev 目录；Prestige 不在 DMM 仍官网优先。
             officials = FallbackScrapers.isPrestigeLabel(code)
                 ? [.prestige, .fanza, .r18dev]
                 : [.fanza, .r18dev]
@@ -793,36 +884,71 @@ enum StillScraper {
         case .fc2:
             officials = []
         }
-        for source in officials where source.applies(to: code) {
-            if let meta = try? await source.scrape(code: code),
-               CodeExtractor.normalizeKey(meta.code)
-                == CodeExtractor.normalizeKey(code),
-               let maker = meta.maker?.trimmingCharacters(
-                   in: .whitespacesAndNewlines), !maker.isEmpty {
+        // 2.8.9 官网源并行问，按优先序取第一个带片商的；
+        // 番号严格核对，取不到不默认填、不串片。
+        let applicable = officials.filter { $0.applies(to: code) }
+        let officialHits = await withTaskGroup(
+            of: (Int, String?).self
+        ) { group in
+            for (i, source) in applicable.enumerated() {
+                group.addTask {
+                    guard let meta = try? await source.scrape(code: code),
+                          CodeExtractor.normalizeKey(meta.code)
+                            == CodeExtractor.normalizeKey(code),
+                          let maker = meta.maker?.trimmingCharacters(
+                            in: .whitespacesAndNewlines),
+                          !maker.isEmpty
+                    else { return (i, nil) }
+                    return (i, maker)
+                }
+            }
+            var collected: [(Int, String?)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        for (i, maker) in officialHits {
+            if let maker {
                 return (StudioBrand.canonicalName(maker),
-                        source.displayName)
+                        applicable[i].displayName)
             }
         }
         if kind == .uncensored { return nil }
-        // 社区双源一致才自动采用，单源/不一致宁可空着。
-        var makers: [String] = []
-        for source in [FallbackSource.avbase, .javbus]
-        where source.applies(to: code) {
-            if let meta = try? await source.scrape(code: code),
-               CodeExtractor.normalizeKey(meta.code)
-                == CodeExtractor.normalizeKey(code),
-               let maker = meta.maker?.trimmingCharacters(
-                   in: .whitespacesAndNewlines), !maker.isEmpty {
-                makers.append(maker)
+        // 社区源并行，双源归一别名后一致才采用。
+        let community = [FallbackSource.avbase, .javbus]
+            .filter { $0.applies(to: code) }
+        let makers = await withTaskGroup(of: String?.self) { group in
+            for source in community {
+                group.addTask {
+                    guard let meta = try? await source.scrape(code: code),
+                          CodeExtractor.normalizeKey(meta.code)
+                            == CodeExtractor.normalizeKey(code),
+                          let maker = meta.maker?.trimmingCharacters(
+                            in: .whitespacesAndNewlines),
+                          !maker.isEmpty
+                    else { return nil }
+                    return maker
+                }
             }
+            var collected: [String] = []
+            for await item in group {
+                if let item { collected.append(item) }
+            }
+            return collected
         }
-        // 双源先归一别名再比：エスワン 与 S1 是同一片商，
-        // 不能因写法不同丢弃（SONE-520 根源之二）。
         if makers.count == 2,
            StudioBrand.canonicalName(makers[0])
             == StudioBrand.canonicalName(makers[1]) {
             return (StudioBrand.canonicalName(makers[0]),
                     "AVBase+JavBus 双源一致")
+        }
+        // 2.8.9 兜底：JavDB 片商（用户手动 JavDB 刮削同口径，
+        // 番号严格核对）。官网/双源都取不到时才用，不覆盖官网。
+        if let meta = try? await JavDBScraper().scrape(code: code),
+           CodeExtractor.normalizeKey(meta.code)
+            == CodeExtractor.normalizeKey(code),
+           let maker = meta.maker?.trimmingCharacters(
+            in: .whitespacesAndNewlines), !maker.isEmpty {
+            return (StudioBrand.canonicalName(maker), "JavDB")
         }
         return nil
     }
@@ -1026,7 +1152,7 @@ enum Pan115Offline {
             + "&ac=task_lists&page=1")
         else { return "下载状态去 115 离线列表看" }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 8
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         request.setValue(StillHTTP.userAgent,
                          forHTTPHeaderField: "User-Agent")
