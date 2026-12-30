@@ -3068,6 +3068,12 @@ struct ActressGridView: View {
         }
         .disabled(store.isActressBatchCoverBusy)
         Button {
+            store.completeActressProfile(name: group.name)
+        } label: {
+            Label("补全人物资料（minnano/Wiki）",
+                  systemImage: "person.text.rectangle")
+        }
+        Button {
             batchCoverPlan = store.actressBatchCoverPlan(
                 actress: group.name, action: .scrape)
         } label: {
@@ -3189,6 +3195,15 @@ struct ActressGridView: View {
             Text("\(group.entries.count) 部")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
+            if let profile = store.actressProfiles[group.name],
+               let info = [profile.agency,
+                           profile.aliases?.first]
+                .compactMap({ $0 }).first {
+                Text(info)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity)
         // 头像图关了触摸（防溢出抢相邻格），整格加矩形

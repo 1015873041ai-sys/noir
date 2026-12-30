@@ -36,45 +36,40 @@ enum FollowedReleaseStore {
 }
 
 enum StudioBrand {
-    static func gradient(for studio: String) -> [Color] {
-        let palettes: [[Color]] = [
-            [.purple, .pink], [.blue, .cyan], [.orange, .red],
-            [.teal, .green], [.indigo, .purple], [.brown, .orange]
-        ]
-        let hash = studio.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return palettes[abs(hash) % palettes.count]
-    }
     /// 官网标：日文名（库里 maker 实际写法）+ 英文名映射到
-    /// 片商官网 logo/icon png（不用 favicon.ico，AsyncImage
-    /// 解不了）。加载失败回退品牌色渐变，不显示破图。
+    /// 片商官网真 logo 图（2.8.7 从各官网首页实抓并验 200；
+    /// 旧 apple-touch-icon 地址大半 404，是没官网标的根源）。
+    /// 官网标啥样卡片啥样，不画色块；没映射的片商只显名字。
     static func logoURL(for studio: String) -> URL? {
         let map: [(keys: [String], url: String)] = [
             (["プレステージ", "Prestige"],
-             "https://www.prestige-av.com/apple-touch-icon.png"),
+             "https://upload.wikimedia.org/wikipedia/commons/e/ef/PRESTIGE_ROGO.png"),
             (["エスワン", "S1 NO.1", "S1"],
-             "https://www.s1s1s1.com/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/2/site_design/base/logo_image/Z9ZZskoDQRlTE4UBVQKiEvxlrU1h9tSRW4TIYP96.png"),
             (["ムーディーズ", "Moodyz", "MOODYZ"],
-             "https://www.moodyz.com/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/30/site_design/base/logo_image/XPZsYJz1mWS2gZWiHe8ItKzyI78SuHhFrbk5Umyk.png"),
             (["アイデアポケット", "IdeaPocket", "IDEAPOCKET"],
-             "https://www.ideapocket.com/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/4/site_design/base/logo_image/g3mwbZSWpdR7apWDpXfPjTVw9zaHJ575QRPXd6AS.png"),
             (["アタッカーズ", "Attackers"],
-             "https://www.attackers.net/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/15/site_design/base/logo_image/PYOm4S3qP5RvzUzJsu8oGttaYT6TdkCPl4OlUj4W.png"),
             (["マドンナ", "Madonna"],
-             "https://www.madonna-av.com/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/10/ico_madonna_logo.png"),
             (["ファレノ", "Faleno", "FALENO"],
-             "https://faleno.jp/top/wp-content/uploads/2019/01/favicon.png"),
+             "https://faleno.jp/top/wp-content/themes/faleno/common/img/logo.png"),
             (["kawaii", "カワイイ"],
-             "https://www.kawaiikawaii.jp/apple-touch-icon.png"),
-            (["エムズビデオ", "M's Video"],
-             "https://www.mv-group.jp/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/32/site_design/base/logo_image/xXVXwl8XDs7BXXmCuJidKQttQ67jyuVvQsEPGFWO.png"),
             (["ワンズファクトリー", "Wanz Factory"],
-             "https://www.wanz-factory.com/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/31/site_design/base/logo_image/f7q28pRKxBOEtdNdEj2dNcdWXW7gtVjq2LYtolvC.png"),
             (["ダスッ", "Das!"],
-             "https://www.dasdas.jp/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/17/site_design/base/logo_image/QQkWhXICzqqyeeQA5yqczbMmNoHRsStlTbvX02HJ.jpg"),
             (["本中", "Honnaka"],
-             "https://www.honnaka.jp/apple-touch-icon.png"),
-            (["溜池ゴロー", "Tameike"],
-             "https://www.tameike-goro.jp/apple-touch-icon.png"),
+             "https://cdn.up-timely.com/image/25/site_design/base/logo_image/MTbIeAhJDw6XIrhHyXhmQkVaVlTdS4xs1GVZ2ulz.png"),
+            (["プレミアム", "Premium"],
+             "https://cdn.up-timely.com/image/8/site_design/base/logo_image/F59I1xFYE2IeMt0OLIgpxH3biYHFZ2RvWfjdMGUj.png"),
+            (["キラ☆キラ", "kira☆kira", "KiraKira"],
+             "https://cdn.up-timely.com/image/3/site_design/base/logo_image/3ogRdNuzknZdAzSzhK4RFkC8gNtHWiPB5SvJjtTs.png"),
+            (["OPPAI", "おっぱい"],
+             "https://cdn.up-timely.com/image/20/site_design/base/logo_image/L3WuQ3dmjEgvcCtfl6ZWiJDC6RU42TEOilvIajun.png"),
         ]
         for item in map where item.keys.contains(where: {
             studio.localizedCaseInsensitiveContains($0)
@@ -345,6 +340,11 @@ enum StillScraper {
                 }
                 source = stills == nil ? nil : "MGStage 官网"
             }
+            if stills == nil {
+                // 多家补漏：r18.dev 目录剧照（番号严格核对）
+                stills = await r18Stills(code: code)
+                source = stills == nil ? nil : "r18.dev"
+            }
         }
         let m = await makerChain(code: code, kind: kind)
         return Result(stills: (stills?.isEmpty == false) ? stills : nil,
@@ -357,7 +357,8 @@ enum StillScraper {
     private static func dmmStills(code: String) async -> [String]? {
         guard let cid = FallbackScrapers.contentID(from: code)
         else { return nil }
-        for variant in [cid, "1" + cid] {
+        for variant in [cid, "1" + cid, "h_118" + cid,
+                        "118" + cid, "2" + cid, "6" + cid] {
             let first = "https://pics.dmm.co.jp/digital/video/"
                 + "\(variant)/\(variant)jp-1.jpg"
             guard await StillHTTP.imageExists(
@@ -375,6 +376,30 @@ enum StillScraper {
             return stills
         }
         return nil
+    }
+
+    /// r18.dev 剧照补漏：目录 JSON 的 sample 图，
+    /// content_id 必须含目标番号才收，逐张验真。
+    private static func r18Stills(code: String) async -> [String]? {
+        let url = "https://r18.dev/videos/vod/movies/detail/-/"
+            + "dvd_id=\(code)/json"
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://r18.dev/") else { return nil }
+        let key = CodeExtractor.normalizeKey(code)
+        guard pageContainsCode(html, code: code) else { return nil }
+        var found: [String] = []
+        for img in extractImages(html, base: "https://r18.dev") {
+            let flat = img.uppercased()
+                .filter { $0.isLetter || $0.isNumber }
+            guard flat.contains(key), !found.contains(img)
+            else { continue }
+            if await StillHTTP.imageExists(
+                img, referer: "https://r18.dev/") {
+                found.append(img)
+            }
+            if found.count >= 12 { break }
+        }
+        return found.isEmpty ? nil : found
     }
 
     /// MGStage 图片直链：文件名带完整番号，逐张验真；
@@ -748,14 +773,28 @@ struct StillImageView: View {
 enum StillImageLoader {
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.totalCostLimit = 400 * 1024 * 1024
+        c.totalCostLimit = 600 * 1024 * 1024
         return c
     }()
+    /// 在途请求去重：预加载和显示撞同一张图时只下一次，
+    /// 不重复下载抢带宽（滑动卡顿根源之一）。
+    private static var inflight: [String: Task<UIImage?, Never>] = [:]
+    private static let lock = NSLock()
     static func load(_ urlString: String) async -> UIImage? {
         if let hit = cache.object(forKey: urlString as NSString) {
             return hit
         }
-        return await fetch(urlString)
+        lock.lock()
+        if let task = inflight[urlString] {
+            lock.unlock()
+            return await task.value
+        }
+        let task = Task { await fetch(urlString) }
+        inflight[urlString] = task
+        lock.unlock()
+        let image = await task.value
+        lock.lock(); inflight[urlString] = nil; lock.unlock()
+        return image
     }
     private static func fetch(_ urlString: String) async -> UIImage? {
         guard let url = URL(string: urlString),
@@ -818,7 +857,9 @@ struct StillsRowView: View {
                 }
             }
             .onAppear {
-                for url in stills.prefix(4) {
+                // 进详情就把全部剧照后台预下载+预解码，
+                // 点开大图左右滑直接跟手不卡。
+                for url in stills {
                     Task { _ = await StillImageLoader.load(url) }
                 }
             }
@@ -859,12 +900,12 @@ struct StillPagerView: View {
             .tabViewStyle(.page(indexDisplayMode: .automatic))
             .offset(y: dragOffset)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 30)
+                DragGesture(minimumDistance: 40)
                     .onChanged { value in
                         // 只接竖直下滑，横滑切图不受影响
                         if value.translation.height > 0,
                            abs(value.translation.height)
-                            > abs(value.translation.width) {
+                            > abs(value.translation.width) * 2 {
                             dragOffset = value.translation.height
                         }
                     }
@@ -892,7 +933,7 @@ struct StillPagerView: View {
     }
     /// 预加载相邻图，左右滑动跟手不卡。
     private func preload(around i: Int) {
-        for j in [i - 2, i - 1, i + 1, i + 2] where stills.indices.contains(j) {
+        for j in stills.indices {
             let url = stills[j]
             Task { _ = await StillImageLoader.load(url) }
         }
@@ -960,36 +1001,39 @@ struct StudioRowView: View {
         }
     }
     private func studioCard(_ studio: String, count: Int) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(
-                colors: StudioBrand.gradient(for: studio),
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let logo = StudioBrand.logoURL(for: studio) {
-                AsyncImage(url: logo) { phase in
-                    if let image = phase.image {
-                        image.resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 56, height: 56)
-                            .padding(6)
-                            .background(Color.white.opacity(0.92))
-                            .cornerRadius(12)
-                            .padding(10)
-                            .frame(maxWidth: .infinity,
-                                   maxHeight: .infinity,
-                                   alignment: .topTrailing)
+        // 官网标啥样卡片啥样：白底卡，官网 logo 大图居中，
+        // 下面片商名+部数；没官网标映射的只显名字，不画色块。
+        VStack(spacing: 6) {
+            ZStack {
+                Color.white
+                if let logo = StudioBrand.logoURL(for: studio) {
+                    AsyncImage(url: logo) { phase in
+                        if let image = phase.image {
+                            image.resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .padding(10)
+                        } else {
+                            Text(studio).font(.headline)
+                                .foregroundStyle(.black)
+                                .lineLimit(1).padding(8)
+                        }
                     }
+                } else {
+                    Text(studio).font(.headline)
+                        .foregroundStyle(.black)
+                        .lineLimit(1).padding(8)
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(studio).font(.headline).foregroundStyle(.white)
-                    .lineLimit(1)
+            .frame(width: 150, height: 64)
+            .cornerRadius(12)
+            HStack(spacing: 4) {
+                Text(studio).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary).lineLimit(1)
                 Text("\(count) 部").font(.caption)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.secondary)
             }
-            .padding(10)
+            .frame(width: 150, alignment: .leading)
         }
-        .frame(width: 150, height: 88)
-        .cornerRadius(14)
     }
 }
 
@@ -1071,6 +1115,155 @@ struct Pan115AddLinkView: View {
             message = await Pan115Offline.addTask(
                 link: link, cookie: store.cookie ?? "")
             working = false
+        }
+    }
+}
+
+
+// MARK: - 人物资料三源（2.8.7 补齐十七渠道）
+// minnano-av：女优资料/别名/事务所；素人系総合Wiki 与
+// av_neme（seesaawiki）：素人化名背后的艺名/别名。
+// 只填空不覆盖，名字对不上不收。
+
+enum PersonScraper {
+    struct Result {
+        var aliases: [String] = []
+        var agency: String?
+        var birthday: String?
+        var source: String?
+    }
+
+    static func scrape(name: String) async -> Result {
+        var result = Result()
+        if let r = await minnano(name: name) {
+            result = r
+        }
+        // Wiki 两源补别名（素人化名→艺名）
+        for wiki in [await seesaaDirect(name: name),
+                     await seesaaSearch(name: name)] {
+            guard let wiki else { continue }
+            for alias in wiki.aliases
+            where !result.aliases.contains(alias) && alias != name {
+                result.aliases.append(alias)
+            }
+            if result.source == nil { result.source = wiki.source }
+            else if let src = wiki.source,
+                    !(result.source ?? "").contains(src) {
+                result.source = (result.source ?? "") + "+" + src
+            }
+        }
+        return result
+    }
+
+    private static func field(_ html: String,
+                              _ label: String) -> String? {
+        let pattern = "<span>" + label + "</span>\\s*<p>(.*?)</p>"
+        guard let raw = JavDBScraper.firstCapture(
+            pattern: pattern, in: html,
+            options: [.dotMatchesLineSeparators]) else { return nil }
+        let text = JavDBScraper.stripTags(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private static func minnano(name: String) async -> Result? {
+        let encoded = name.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics) ?? name
+        let url = "https://www.minnano-av.com/search_result.php"
+            + "?search_scope=actress&search_word=" + encoded
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://www.minnano-av.com/"),
+              html.contains(name) else { return nil }
+        var r = Result(source: "minnano-av")
+        if let alias = field(html, "別名") {
+            r.aliases = alias.components(separatedBy: "（")
+                .first.map { [$0.trimmingCharacters(
+                    in: .whitespaces)] } ?? []
+        }
+        r.agency = field(html, "所属事務所")
+        if let birth = field(html, "生年月日") {
+            r.birthday = birth.components(separatedBy: "（")
+                .first?.trimmingCharacters(in: .whitespaces)
+        }
+        return (r.aliases.isEmpty && r.agency == nil
+                && r.birthday == nil) ? nil : r
+    }
+
+    private static func seesaaDirect(name: String) async -> Result? {
+        // seesaawiki 页名 EUC-JP 编码
+        guard let data = name.data(using: .japaneseEUC) else {
+            return nil
+        }
+        let encoded = data.map { String(format: "%%%02x", $0) }
+            .joined()
+        let url = "https://seesaawiki.jp/av_neme/d/" + encoded
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://seesaawiki.jp/av_neme/"),
+              html.contains(name) else { return nil }
+        return Result(aliases: wikiAliases(html, name: name),
+                      source: "素人系総合Wiki")
+    }
+
+    private static func seesaaSearch(name: String) async -> Result? {
+        let encoded = name.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics) ?? name
+        let url = "https://seesaawiki.jp/av_neme/search?keywords="
+            + encoded
+        guard let html = await StillHTTP.fetchHTML(
+            url, referer: "https://seesaawiki.jp/av_neme/"),
+              html.contains(name) else { return nil }
+        return Result(aliases: wikiAliases(html, name: name),
+                      source: "av_neme")
+    }
+
+    /// Wiki 页里「別名/旧名/本名」行后的名字，只收短名。
+    private static func wikiAliases(_ html: String,
+                                    name: String) -> [String] {
+        var aliases: [String] = []
+        for label in ["別名", "旧名", "本名", "改名前"] {
+            let pattern = label + "[：:]\\s*([^<\\n]{2,20})"
+            for m in JavDBScraper.regexMatches(
+                pattern: pattern, in: html) where m.count > 1 {
+                let alias = JavDBScraper.stripTags(m[1])
+                    .trimmingCharacters(in: .whitespaces)
+                if !alias.isEmpty, alias != name,
+                   !aliases.contains(alias) {
+                    aliases.append(alias)
+                }
+            }
+        }
+        return aliases
+    }
+}
+
+extension LibraryStore {
+    /// 长按演员「补全人物资料」：三源刮别名/事务所/生日，
+    /// 只填空不覆盖，结果进档案并随备份走。
+    func completeActressProfile(name: String) {
+        Task { @MainActor in
+            progressText = "补全人物资料 \(name)…"
+            let r = await PersonScraper.scrape(name: name)
+            var profile = actressProfiles[name]
+                ?? ActressProfile(name: name)
+            if (profile.aliases ?? []).isEmpty, !r.aliases.isEmpty {
+                profile.aliases = r.aliases
+            }
+            if profile.agency == nil { profile.agency = r.agency }
+            if profile.birthday == nil {
+                profile.birthday = r.birthday
+            }
+            if r.source != nil { profile.profileSource = r.source }
+            profile.updatedAt = Date()
+            actressProfiles[name] = profile
+            saveCache()
+            let got = [r.aliases.isEmpty ? nil : "别名",
+                       r.agency == nil ? nil : "事务所",
+                       r.birthday == nil ? nil : "生日"]
+                .compactMap { $0 }.joined(separator: "、")
+            progressText = got.isEmpty
+                ? "人物资料没刮到（\(name)），三源都无"
+                : "人物资料已补全 \(name)：\(got)"
+                    + "（\(r.source ?? "")）"
         }
     }
 }

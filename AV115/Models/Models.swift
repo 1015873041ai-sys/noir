@@ -533,6 +533,12 @@ struct ActressProfile: Codable, Hashable, Identifiable {
     var customAvatarKey: String? = nil
     /// 是否关注新作（2.8.3，手动关注）。旧数据无此字段。
     var isFollowed: Bool? = nil
+    /// 人物资料（2.8.7，minnano-av/素人Wiki/av_neme 补全，
+    /// 只填空不覆盖）：别名、事务所、生日、来源。
+    var aliases: [String]? = nil
+    var agency: String? = nil
+    var birthday: String? = nil
+    var profileSource: String? = nil
     var updatedAt: Date = Date()
     var id: String { name }
 }
