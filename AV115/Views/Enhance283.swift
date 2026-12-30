@@ -88,6 +88,95 @@ enum StudioBrand {
          ["Caribbeancom", "カリビアンコム", "加勒比"]),
         ("HEYZO", ["HEYZO", "Heyzo"]),
         ("MGStage", ["MGStage", "MGS", "エムジーステージ"]),
+        // 2.8.8 全厂商：主要メーカー/レーベル日英别名尽量全，
+        // 能刮到的厂商都归一同步，不只 S1。未收录的原名照常
+        // 进首页片商行+详情片商行，只是不合并别名。
+        ("SODクリエイト", ["SODクリエイト", "SOD Create", "SODCREATE", "ソフト・オン・デマンド", "Soft On Demand"]),
+        ("TMA", ["TMA", "Total Media Agency"]),
+        ("Fitch", ["Fitch", "フィッチ"]),
+        ("ドグマ", ["ドグマ", "Dogma", "DOGMA"]),
+        ("クリスタル映像", ["クリスタル映像", "Crystal Eizo", "Crystal Eizou", "CRYSTAL EX", "CRYSTAL NEXT"]),
+        ("ROOKIE", ["ROOKIE", "Rookie", "ルーキ"]),
+        ("BeFree", ["BeFree", "ビーフリー"]),
+        ("Hunter", ["Hunter", "ハンター"]),
+        ("E-BODY", ["E-BODY", "E BODY", "イーボディ"]),
+        ("エムズビデオグループ", ["エムズビデオグループ", "M's Video Group", "Ms Video Group", "M's"]),
+        ("TAMEIKE", ["TAMEIKE", "溜池ゴロー", "Tameike Goro"]),
+        ("痴女ヘブン", ["痴女ヘブン", "Chijo Heaven"]),
+        ("デジタルアーク", ["デジタルアーク", "Digital Ark"]),
+        ("ビビアン", ["ビビアン", "bibian", "Bibian"]),
+        ("無垢", ["無垢", "Muku", "ムク"]),
+        ("MUTEKI", ["MUTEKI", "ムテキ"]),
+        ("アロマ企画", ["アロマ企画", "Aroma Planning", "Aroma Kikaku"]),
+        ("FAプロ", ["FAプロ", "FA Pro", "FAPro"]),
+        ("セレブの友", ["セレブの友", "Celeb no Tomo"]),
+        ("ディープス", ["ディープス", "Deep's", "Deeps"]),
+        ("はじめ企画", ["はじめ企画", "Hajime Kikaku"]),
+        ("隼エージェンシー", ["隼エージェンシー", "Hayabusa Agency"]),
+        ("マルクス兄弟", ["マルクス兄弟", "Marx Brothers"]),
+        ("桃太郎映像出版", ["桃太郎映像出版", "Momotaro Eizo"]),
+        ("U&K", ["U&K", "U and K"]),
+        ("アリスJAPAN", ["アリスJAPAN", "Alice Japan", "ALICE JAPAN"]),
+        ("MAX-A", ["MAX-A", "Max A", "マックスエー"]),
+        ("ジャパンホームビデオ", ["ジャパンホームビデオ", "Japan Home Video", "JHV"]),
+        ("ROYAL", ["ROYAL", "ロイヤル"]),
+        ("ATOM", ["ATOM", "アトム"]),
+        ("アイエナジー", ["アイエナジー", "Ienergy", "IENERGY"]),
+        ("AKNR", ["AKNR", "アキノリ"]),
+        ("サディスティックヴィレッジ", ["サディスティックヴィレッジ", "Sadistic Village"]),
+        ("SILK LABO", ["SILK LABO", "シルクラボ"]),
+        ("DANDY", ["DANDY", "Dandy", "ダンディ"]),
+        ("ナチュラルハイ", ["ナチュラルハイ", "Natural High", "NATURAL HIGH"]),
+        ("ヒビノ", ["ヒビノ", "Hibino"]),
+        ("ROCKET", ["ROCKET", "Rocket", "ロケット"]),
+        ("グローリークエスト", ["グローリークエスト", "Glory Quest", "GLORY QUEST"]),
+        ("センタービレッジ", ["センタービレッジ", "Center Village"]),
+        ("VENUS", ["VENUS", "Venus", "ヴィーナス"]),
+        ("タカラ映像", ["タカラ映像", "Takara Eizo"]),
+        ("ルビー", ["ルビー", "Ruby", "RUBY"]),
+        ("ながえスタイル", ["ながえスタイル", "Nagae Style"]),
+        ("KMプロデュース", ["KMプロデュース", "K M Produce", "KM Produce", "ケイエムプロデュース"]),
+        ("プラネットプラス", ["プラネットプラス", "Planet Plus", "PLANET PLUS"]),
+        ("GIGA", ["GIGA", "ギガ"]),
+        ("JET映像", ["JET映像", "JET Eizo"]),
+        ("カルマ", ["カルマ", "Karma", "KARMA"]),
+        ("レッド", ["レッド", "Red", "RED"]),
+        ("DAHLIA", ["DAHLIA", "Dahlia", "ダリア"]),
+        ("ワープエンタテインメント", ["ワープエンタテインメント", "Waap Entertainment", "Waap"]),
+        ("マキシング", ["マキシング", "Maxing", "MAXING"]),
+        ("シネマジック", ["シネマジック", "Cinemagic", "CINEMAGIC"]),
+        ("アウローラ・プロジェクト", ["アウローラ・プロジェクト", "Aurora Project", "アウローラプロジェクト"]),
+        ("h.m.p", ["h.m.p", "HMP", "エイチエムピー"]),
+        ("リアルワークス", ["リアルワークス", "Real Works"]),
+        ("ケイ・エム・プロデュース", ["ケイ・エム・プロデュース"]),
+        ("Mr.michiru", ["Mr.michiru", "Mr. Michiru", "Mr Michiru", "ミスターみちる"]),
+        ("素人TV", ["素人TV", "Shirouto TV", "しろうとTV"]),
+        ("ナンパTV", ["ナンパTV", "Nanpa TV", "200GANA"]),
+        ("DOC", ["DOC", "ドック"]),
+        ("HHHグループ", ["HHHグループ", "HHH Group"]),
+        ("青春クリエイター", ["青春クリエイター", "Seishun Creator"]),
+        ("V&Rプロダクツ", ["V&Rプロダクツ", "V&R PRODUCE", "V and R Produce"]),
+        ("アパッチ", ["アパッチ", "Apache", "APACHE"]),
+        ("パラダイステレビ", ["パラダイステレビ", "Paradise TV"]),
+        ("ホットエンターテイメント", ["ホットエンターテイメント", "Hot Entertainment"]),
+        ("ピーターズ", ["ピーターズ", "Peters", "PETERS"]),
+        ("バルタン", ["バルタン", "Baltan", "BALTAN"]),
+        ("中嶋興業", ["中嶋興業", "Nakajima Kogyo"]),
+        ("コスモス映像", ["コスモス映像", "Cosmos Eizo"]),
+        ("ゴールデンタイム", ["ゴールデンタイム", "Golden Time"]),
+        ("ファーストスター", ["ファーストスター", "First Star"]),
+        ("なでしこ", ["なでしこ", "Nadeshiko"]),
+        ("熟女はつらいよ", ["熟女はつらいよ", "Jukujo ha Tsurai yo"]),
+        ("変態紳士倶楽部", ["変態紳士倶楽部", "Hentai Shinshi Club"]),
+        ("セックスエージェント", ["セックスエージェント", "SEX Agent"]),
+        ("Daydreamers", ["Daydreamers", "デイドリーマーズ"]),
+        ("AVS collector's", ["AVS collector's", "AVS Collectors"]),
+        ("Global Media Entertainment", ["Global Media Entertainment", "GME"]),
+        ("FALENO TUBE", ["FALENO TUBE", "Faleno Tube"]),
+        ("SODSTAR", ["SODSTAR", "SOD STAR"]),
+        ("SENZ", ["SENZ", "センズ"]),
+        ("MAGIC", ["MAGIC", "マジック"]),
+        ("マジックミラー号", ["マジックミラー号", "Magic Mirror"]),
     ]
 
     /// 官网标：日文名（库里 maker 实际写法）+ 英文名映射到
@@ -124,6 +213,23 @@ enum StudioBrand {
              "https://cdn.up-timely.com/image/3/site_design/base/logo_image/3ogRdNuzknZdAzSzhK4RFkC8gNtHWiPB5SvJjtTs.png"),
             (["OPPAI", "おっぱい"],
              "https://cdn.up-timely.com/image/20/site_design/base/logo_image/L3WuQ3dmjEgvcCtfl6ZWiJDC6RU42TEOilvIajun.png"),
+            // 2.8.8 官网首页实抓并验 200 的真 logo（全厂商扩充）
+            (["Fitch", "フィッチ"],
+             "https://cdn.up-timely.com/image/12/site_design/base/logo_image/jCFXRA4RmpNkl01XKzCjX4wVeQK27ivsyvMaNwq2.png"),
+            (["TAMEIKE", "溜池ゴロー"],
+             "https://cdn.up-timely.com/image/11/site_design/base/logo_image/Z4auZhghS8niLWfJCgXTKsPKi5ImJXWHc5bZRN2u.jpg"),
+            (["はじめ企画", "Hajime Kikaku"],
+             "https://cdn.up-timely.com/image/28/site_design/base/logo_image/d2Bfj1fF8wUhZC7mCo4Ul6qxjvIkDUNrnKGWgf0z.png"),
+            (["ビビアン", "bibian"],
+             "https://cdn.up-timely.com/image/24/site_design/base/logo_image/N43WfNuGlZZ8x7M6rp12WNn4LYELkFGahZ6chrjZ.png"),
+            (["ナチュラルハイ", "Natural High"],
+             "https://www.naturalhigh.co.jp/wp-content/uploads/top_age_logo-1-1.png"),
+            (["VENUS", "ヴィーナス"],
+             "https://venus-av.com/wp-content/themes/nicotinepower/common/img/header/logo.png"),
+            (["グローリークエスト", "Glory Quest"],
+             "https://gloryquest.tv/images/favicon.ico"),
+            (["ワープエンタテインメント", "Waap"],
+             "https://www.waap.co.jp/favicon.ico"),
         ]
         let canonical = canonicalName(studio)
         for item in map where item.keys.contains(where: {
@@ -133,6 +239,74 @@ enum StudioBrand {
             return URL(string: item.url)
         }
         return nil
+    }
+
+    /// logo 候选链：已验真 logo → 官网 apple-touch-icon →
+    /// 官网 favicon。官网域名只收实测可达的官方站，
+    /// 没映射的厂商卡片显名字（不画色块、不拿错标凑）。
+    static func logoCandidates(for studio: String) -> [URL] {
+        var urls: [URL] = []
+        if let logo = logoURL(for: studio) { urls.append(logo) }
+        let canonical = canonicalName(studio)
+        if let domain = officialDomains[canonical] {
+            for path in ["/apple-touch-icon.png", "/favicon.png",
+                         "/favicon.ico"] {
+                if let url = URL(string: "https://\(domain)\(path)"),
+                   !urls.contains(url) {
+                    urls.append(url)
+                }
+            }
+        }
+        return urls
+    }
+
+    private static let officialDomains: [String: String] = [
+        "Fitch": "fitch-av.com",
+        "TAMEIKE": "tameikegoro.jp",
+        "はじめ企画": "hajimekikaku.com",
+        "ビビアン": "bibian-av.com",
+        "ナチュラルハイ": "www.naturalhigh.co.jp",
+        "VENUS": "venus-av.com",
+        "グローリークエスト": "gloryquest.tv",
+        "ワープエンタテインメント": "www.waap.co.jp",
+        "マキシング": "www.maxing.jp",
+        "センタービレッジ": "www.centervillage.co.jp",
+        "シネマジック": "www.cinemagic.co.jp",
+        "ROCKET": "rocket-av.com",
+        "FALENO": "faleno.jp",
+        "Prestige": "www.prestige-av.com",
+        "S1 NO.1 STYLE": "www.s1s1s1.com",
+    ]
+}
+
+/// 片商 logo 图：候选链逐个试，官网标啥样显啥样；
+/// 全失败显厂商名，不画色块。
+struct StudioLogoView: View {
+    let studio: String
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Text(StudioBrand.canonicalName(studio))
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .lineLimit(1)
+                    .padding(8)
+            }
+        }
+        .task(id: studio) {
+            for url in StudioBrand.logoCandidates(for: studio) {
+                if let loaded = await StillImageLoader.load(
+                    url.absoluteString) {
+                    image = loaded
+                    return
+                }
+            }
+        }
     }
 }
 
@@ -1150,23 +1324,8 @@ struct StudioRowView: View {
         VStack(spacing: 6) {
             ZStack {
                 Color.white
-                if let logo = StudioBrand.logoURL(for: studio) {
-                    AsyncImage(url: logo) { phase in
-                        if let image = phase.image {
-                            image.resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .padding(10)
-                        } else {
-                            Text(studio).font(.headline)
-                                .foregroundStyle(.black)
-                                .lineLimit(1).padding(8)
-                        }
-                    }
-                } else {
-                    Text(studio).font(.headline)
-                        .foregroundStyle(.black)
-                        .lineLimit(1).padding(8)
-                }
+                StudioLogoView(studio: studio)
+                    .padding(10)
             }
             .frame(width: 150, height: 64)
             .cornerRadius(12)
@@ -1191,20 +1350,10 @@ struct StudioListView: View {
                               sortStorageKey: "studio-\(group.value)")
             } label: {
                 HStack(spacing: 10) {
-                    if let logo = StudioBrand.logoURL(
-                        for: group.value) {
-                        AsyncImage(url: logo) { phase in
-                            if let image = phase.image {
-                                image.resizable()
-                                    .aspectRatio(contentMode: .fit)
-                            } else {
-                                Color.clear
-                            }
-                        }
-                        .frame(width: 36, height: 36)
+                    StudioLogoView(studio: group.value)
+                        .frame(width: 52, height: 36)
                         .background(Color.white.opacity(0.92))
                         .cornerRadius(8)
-                    }
                     Text(group.value)
                     Spacer()
                     Text("\(group.entries.count) 部")
