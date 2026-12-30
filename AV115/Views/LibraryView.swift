@@ -69,6 +69,8 @@ struct LibraryView: View {
                                     identifiedEntries,
                                     screenWidth: geometry.size.width)
                                     .padding(.bottom, 20)
+                                studioSection
+                                    .padding(.bottom, 20)
                                 genreSection(groups, screenWidth: geometry.size.width)
                             }
                             .padding(.top, 120 + noirIPadTopExtra)
@@ -214,11 +216,9 @@ struct LibraryView: View {
         screenWidth: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeaderLink(title: "最近观看",
+            SectionHeaderLink(title: "继续观看",
                               count: watching.count) {
-                EntryGridView(title: "最近观看",
-                              entries: watching.map { $0.entry },
-                              sortStorageKey: "recent")
+                WatchHistoryView()
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 // LazyHStack：只创建可见卡片。此前普通 HStack
@@ -413,6 +413,39 @@ struct LibraryView: View {
                 store.clearProgress(code: entry.id)
             } label: {
                 Label("清除播放进度", systemImage: "trash")
+            }
+        }
+    }
+
+    // MARK: 片商分类（2.9.0）
+
+    @ViewBuilder
+    private var studioSection: some View {
+        let studios = store.studioGroups
+        if !studios.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeaderLink(title: "片商", count: studios.count) {
+                    StudioListView()
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(studios, id: \.value) { group in
+                            NavigationLink {
+                                EntryGridView(
+                                    title: group.value,
+                                    entries: group.entries,
+                                    sortStorageKey: "studio:\(group.value)")
+                            } label: {
+                                StudioCardView(
+                                    studio: group.value,
+                                    count: group.entries.count)
+                                    .frame(width: 190)
+                            }
+                            .buttonStyle(PressScaleButtonStyle(scale: 0.98))
+                        }
+                    }
+                    .padding(.horizontal, AppTheme.pagePadding)
+                }
             }
         }
     }

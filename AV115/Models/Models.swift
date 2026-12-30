@@ -203,6 +203,11 @@ struct MovieMetadata: Codable, Hashable {
     /// （见 LibraryStore.syncLeadActressAvatars），启动不偷跑、
     /// 不整部重刮，其余元数据不动。
     var actressInfoVersion: Int? = nil
+    /// 官方剧照 URL 列表（2.9.0 多源补刮补齐，详情页懒加载）。
+    /// 旧缓存/旧备份无此字段，Optional 兼容解码。
+    var stillURLs: [String]? = nil
+    /// FC2 卖家（2.9.0 分类刮削补齐）。旧数据无此字段。
+    var seller: String? = nil
 
     /// 文件名兜底条目的来源标记：导入后刮削不到时标题直接用
     /// 视频文件名、封面用 115 生成图（无则占位），条目正常进
@@ -522,6 +527,11 @@ struct ActressProfile: Codable, Hashable, Identifiable {
     var categoryChosen: Bool = false
     var customAvatarKey: String? = nil
     var updatedAt: Date = Date()
+    /// 演员资料自动补（2.9.0）：别名/事务所/头像候选。
+    /// 自定义头像优先，候选不覆盖手动头像。旧数据无此字段。
+    var aliases: [String]? = nil
+    var agency: String? = nil
+    var avatarCandidates: [String]? = nil
     var id: String { name }
 }
 

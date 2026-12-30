@@ -335,6 +335,25 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 22) {
             metaSection
             playSection
+            if let stills = current.metadata?.stillURLs,
+               !stills.isEmpty {
+                NavigationLink {
+                    StillsView(entry: current)
+                } label: {
+                    HStack {
+                        Text("剧照")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(stills.count) 张")
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                    .hitRect()
+                }
+            }
             if let metadata = current.metadata {
                 infoSection(metadata)
                 relatedActressesSection(metadata)

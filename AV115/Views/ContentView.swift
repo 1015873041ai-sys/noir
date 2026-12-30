@@ -1120,6 +1120,7 @@ struct SettingsView: View {
                 backupCard
                 playbackCard
                 scrapeCard
+                enhanceCard
                 cacheCard
                 privacyCard
                 dangerCard
@@ -1419,6 +1420,32 @@ struct SettingsView: View {
         }
     }
 
+    private var enhanceCard: some View {
+        SettingsGroup(
+            title: "刮削增强", icon: "wand.and.stars",
+            iconColor: .teal,
+            footer: "多源补刮、双源核对、防封节奏、断网补刮、增量补刮与全量重新刮削。") {
+            NavigationLink {
+                ScrapeEnhanceView()
+            } label: {
+                HStack(spacing: 12) {
+                    SettingsIcon(systemImage: "wand.and.stars",
+                                 color: .teal)
+                    Text("刮削增强")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .hitRect()
+            }
+        }
+    }
+
     private var cacheCard: some View {
         let usage = coverUsage
         return SettingsGroup(
@@ -1623,7 +1650,7 @@ struct SettingsView: View {
 
 extension SettingsView {
     /// 关于页版本（2.0 全新 UI）。
-    static var versionText: String { "v2.8.2" }
+    static var versionText: String { "v2.9.0" }
 }
 
 // MARK: - 设置行组件

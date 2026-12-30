@@ -2264,6 +2264,12 @@ final class LibraryStore: ObservableObject {
         cookie = KeychainStore.load()
         loadCache()
         prewarmDerivedData()
+        OfflineRetryMonitor.shared.onReconnect = { [weak self] in
+            guard let self else { return }
+            OfflineRetryMonitor.shared.clear()
+            self.retryScraping()
+        }
+        OfflineRetryMonitor.shared.start()
     }
 
     // MARK: - 登录
@@ -2303,7 +2309,10 @@ final class LibraryStore: ObservableObject {
     // MARK: - 播放进度
 
     func progress(for code: String) -> PlaybackProgress? {
-        playbackProgressByCode[code]
+        // 已看完的只留观看记录，不作续播进度（下次从头播）。
+        guard let progress = playbackProgressByCode[code],
+              (progress.fraction ?? 0) < 0.95 else { return nil }
+        return progress
     }
 
     /// 记录播放位置。播到接近结尾视为看完，清除进度（下次从头播）。
@@ -2322,7 +2331,12 @@ final class LibraryStore: ObservableObject {
             return
         }
         if duration > 0, position >= duration - 15 {
-            clearProgress(code: code)
+            // 看完保留观看记录（标已看完），续播走 progress() 过滤。
+            playbackProgressByCode[code] = PlaybackProgress(
+                code: code, fileID: file.id, fileName: file.name,
+                position: duration, duration: duration,
+                updatedAt: Date())
+            saveCache()
             return
         }
         playbackProgressByCode[code] = PlaybackProgress(
@@ -2349,7 +2363,7 @@ final class LibraryStore: ObservableObject {
             return cached.value
         }
         let value = playbackProgressByCode.values
-            .filter { $0.position > 10 }
+            .filter { $0.position > 10 && ($0.fraction ?? 0) < 0.95 }
             .sorted { $0.updatedAt > $1.updatedAt }
             .compactMap { progress in
                 entry(code: progress.code).flatMap { entry in
@@ -3320,7 +3334,8 @@ final class LibraryStore: ObservableObject {
                    forceCoverDownload: Bool = false,
                    downloadCovers: Bool = true,
                    javDBOnly: Bool = false,
-                   coverCacheKey: String? = nil) async throws -> MovieMetadata {
+                   coverCacheKey: String? = nil,
+                   coverOnlyBetter: Bool = false) async throws -> MovieMetadata {
         // 同番号单独保留时封面下到条目独立身份键，
         // 不覆盖同番号兄弟条目的封面缓存。
         let coverKey = coverCacheKey ?? code
@@ -3330,6 +3345,10 @@ final class LibraryStore: ObservableObject {
         // 保证进影片库的条目封面一定能显示（达标展示规则不变）。
         func attempt(_ name: String,
                      _ fetch: () async throws -> MovieMetadata) async throws -> MovieMetadata? {
+            if SourceThrottle.shared.isPaused(name) {
+                reasons.append("\(name)：防封暂停中，跳过")
+                return nil
+            }
             do {
                 var metadata = try await fetch()
                 guard CodeExtractor.normalizeKey(metadata.code)
@@ -3351,7 +3370,8 @@ final class LibraryStore: ObservableObject {
                    await CoverCache.shared.download(
                        urlString: coverURL, code: coverKey,
                        referer: metadata.coverReferer,
-                       force: forceCoverDownload) != nil {
+                       force: forceCoverDownload,
+                       onlyBetter: coverOnlyBetter) != nil {
                     coverOK = true
                 }
                 if downloadCovers,
@@ -3360,7 +3380,8 @@ final class LibraryStore: ObservableObject {
                        urlString: thumbURL,
                        code: CoverCache.thumbCacheKey(for: coverKey),
                        referer: metadata.coverReferer,
-                       force: forceCoverDownload) != nil {
+                       force: forceCoverDownload,
+                       onlyBetter: coverOnlyBetter) != nil {
                     coverOK = true
                 }
                 guard coverOK else {
@@ -3385,6 +3406,8 @@ final class LibraryStore: ObservableObject {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                SourceThrottle.shared.recordFailure(
+                    name, reason: error.localizedDescription)
                 reasons.append("\(name)：\(error.localizedDescription)")
                 return nil
             }
@@ -3394,7 +3417,8 @@ final class LibraryStore: ObservableObject {
            let metadata = try await attempt("JavDB API", {
                try await JavDBAPIClient.shared.scrape(code: code)
            }) {
-            return metadata
+            return await enhanceMetadata(
+                metadata, code: code, entryID: coverCacheKey)
         }
         // 核对刮削只走一条 JavDB 源：API 模式失败即停，
         // 不再连环请求网页与兜底源，避免触发封控。
@@ -3407,7 +3431,8 @@ final class LibraryStore: ObservableObject {
         if let metadata = try await attempt("JavDB 网页", {
             try await JavDBScraper().scrape(code: code)
         }) {
-            return metadata
+            return await enhanceMetadata(
+                metadata, code: code, entryID: coverCacheKey)
         }
         if javDBOnly {
             throw NSError(domain: "AV115Scrape", code: 0, userInfo: [
@@ -3423,7 +3448,8 @@ final class LibraryStore: ObservableObject {
             if let metadata = try await attempt(source.displayName, {
                 try await source.scrape(code: code)
             }) {
-                return metadata
+                return await enhanceMetadata(
+                    metadata, code: code, entryID: coverCacheKey)
             }
         }
 
@@ -4430,7 +4456,8 @@ final class CoverCache {
 
     @discardableResult
     func download(urlString: String, code: String, referer: String? = nil,
-                  force: Bool = false) async -> Data? {
+                  force: Bool = false,
+                  onlyBetter: Bool = false) async -> Data? {
         // force：手动改匹配时绕过缓存强制重下并覆盖，校验新封面可用。
         if !force, let cached = cachedData(for: code) { return cached }
         guard let url = Self.normalizedURL(urlString) else { return nil }
@@ -4447,6 +4474,16 @@ final class CoverCache {
               http.statusCode == 200,
               let decoded = Self.decodeImagePayload(data) else {
             return nil
+        }
+        // 只换更好的：新图面积不大于现有封面时保留旧图，
+        // 解码不完整（无像素尺寸）也保留旧图。
+        if onlyBetter, let existing = cachedData(for: code),
+           let oldSize = Self.pixelSize(of: existing) {
+            guard let newSize = Self.pixelSize(of: decoded),
+                  newSize.width * newSize.height
+                    > oldSize.width * oldSize.height else {
+                return existing
+            }
         }
         try? decoded.write(to: fileURL(for: code), options: .atomic)
         return decoded
