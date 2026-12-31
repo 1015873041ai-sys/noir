@@ -41,107 +41,13 @@ struct JavDBScraper {
         return try Self.parseDetail(html: detailHTML, code: code, detailPath: detailPath)
     }
 
-    /// 手动 JavDB 刮剧照（2.8.8，用户选中才跑）：搜索番号精确
-    /// 匹配进详情页，页面番号再核对，只抓详情页剧照区
-    /// （.tile-images.preview-images 的 tile-item 大图），
-    /// 推荐位/封面一律不收，逐张验真图。刮不到抛错由上层列清单。
-    func scrapeStills(code: String) async throws -> [String] {
-        let searchHTML = try await fetchHTML(
-            path: "/search?q=\(code.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? code)&f=all")
-        guard let detailPath = Self.findDetailPath(
-            in: searchHTML, code: code) else {
-            throw JavDBError.notFound(code)
-        }
-        let detailHTML = try await fetchHTML(path: detailPath)
-        return try await Self.parsePreviewStills(
-            html: detailHTML, code: code)
-    }
-
-    static func parsePreviewStills(
-        html: String, code: String
-    ) async throws -> [String] {
-        // 番号核对页面：信息面板番號优先，必须与目标一致；
-        // 面板缺失时标题必须含目标番号。都不满足视为串号丢弃。
-        let panelCode = firstCapture(
-            pattern: #"<strong>\s*(?:番號|番号|識別碼|识别码)[:：]?\s*</strong>\s*<span[^>]*>(.*?)</span>"#,
-            in: html, options: [.dotMatchesLineSeparators])
-            .map { stripTags($0) }
-        let key = CodeExtractor.normalizeKey(code)
-        if let panelCode, !panelCode.isEmpty {
-            guard CodeExtractor.normalizeKey(panelCode) == key else {
-                throw JavDBError.notFound(code)
-            }
-        } else {
-            let title = firstCapture(
-                pattern: #"<title>(.*?)</title>"#, in: html) ?? ""
-            guard CodeExtractor.normalizeKey(stripTags(title))
-                .contains(key) else {
-                throw JavDBError.notFound(code)
-            }
-        }
-        // 只切剧照区：preview-images 起，到磁力区/相关推荐止。
-        var segment = html
-        if let start = html.range(of: "preview-images") {
-            segment = String(html[start.lowerBound...])
-            for stop in ["magnets-content", "related", "推薦",
-                         "推荐", "同系列", "演員其他"] {
-                if let end = segment.range(of: stop) {
-                    segment = String(segment[..<end.lowerBound])
-                    break
-                }
-            }
-        } else {
-            throw JavDBError.notFound(code)
-        }
-        // 剧照项：tile-item 锚点 href 是大图，内含 img 缩略图。
-        let anchors = regexMatches(
-            pattern: #"<a[^>]+class="[^"]*tile-item[^"]*"[^>]*>"#,
-            in: segment, options: [.caseInsensitive])
-        var candidates: [String] = []
-        for anchor in anchors where !anchor.isEmpty {
-            if let href = firstCapture(
-                pattern: #"href="([^"]+)""#, in: anchor[0]) {
-                candidates.append(href)
-            }
-        }
-        if candidates.isEmpty {
-            // 兜底：剧照区内全部 img（仍只限剧照区片段）。
-            candidates = regexMatches(
-                pattern: #"<img[^>]+(?:src|data-src)="([^"]+)""#,
-                in: segment, options: [.caseInsensitive])
-                .compactMap { $0.count > 1 ? $0[1] : nil }
-        }
-        let cover = firstCapture(
-            pattern: #"<meta[^>]+property="og:image"[^>]+content="([^"]+)""#,
-            in: html)
-        var stills: [String] = []
-        for raw in candidates {
-            var url = raw.replacingOccurrences(of: "&amp;", with: "&")
-            if url.hasPrefix("//") { url = "https:" + url }
-            if url.hasPrefix("/") { url = baseURL + url }
-            guard url.hasPrefix("http"),
-                  !url.contains("now_printing"),
-                  url != cover,
-                  !stills.contains(url) else { continue }
-            if await StillHTTP.imageReachable(
-                url, referer: "https://javdb.com/") {
-                stills.append(url)
-            }
-            if stills.count >= 20 { break }
-        }
-        guard !stills.isEmpty else {
-            throw JavDBError.notFound(code)
-        }
-        return stills
-    }
-
     // MARK: - 请求
 
     private func fetchHTML(path: String) async throws -> String {
         guard let url = URL(string: Self.baseURL + path) else {
             throw JavDBError.parseFailed("URL 无效：\(path)")
         }
-        var request = URLRequest(url: url, timeoutInterval: 10)
+        var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")

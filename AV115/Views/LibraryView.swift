@@ -69,8 +69,6 @@ struct LibraryView: View {
                                     identifiedEntries,
                                     screenWidth: geometry.size.width)
                                     .padding(.bottom, 20)
-                                StudioRowView()
-                                    .padding(.bottom, 20)
                                 genreSection(groups, screenWidth: geometry.size.width)
                             }
                             .padding(.top, 120 + noirIPadTopExtra)
@@ -879,7 +877,6 @@ struct EntryGridView: View {
     @State private var showDeleteConfirm = false
     @State private var singleDeleteCode: String?
     @State private var showMovePicker = false
-    @State private var showScrapeOptions = false
     /// 演员归类来源令牌：完成通知凭它认领本页。
     @State private var classifyToken = UUID()
     @State private var showCreateFolder = false
@@ -1120,31 +1117,6 @@ struct EntryGridView: View {
                    value: displayed.map { $0.id })
         .animation(AppAnimation.standard,
                    value: currentSortOrder)
-        .confirmationDialog(
-            "刮削所选 \(selectedCodes.count) 部",
-            isPresented: $showScrapeOptions,
-            titleVisibility: .visible
-        ) {
-            Button("JavDB 刮削") {
-                store.batchJavDBScrape(entryIDs: selectedCodes)
-                exitSelection()
-            }
-            Button("截取高清帧") {
-                store.startBatchFrameCovers(entryIDs: selectedCodes)
-                exitSelection()
-            }
-            Button("全量刮削（剧照和片商）") {
-                store.scrapeStillsAndStudio(entryIDs: selectedCodes)
-                exitSelection()
-            }
-            Button("JavDB手动刮剧照") {
-                store.manualJavDBStills(entryIDs: selectedCodes)
-                exitSelection()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("先全量刮削走正常渠道，没刮到的会列清单；再选中那些手动 JavDB 刮剧照。")
-        }
         .confirmationDialog(
             "删除所选 \(selectedCodes.count) 部影片？",
             isPresented: $showDeleteConfirm,
@@ -1394,7 +1366,7 @@ struct EntryGridView: View {
                     showMovePicker = true
                 }
                 selectionPillButton(
-                    title: "归类",
+                    title: "演员归类",
                     systemImage: "person.crop.circle",
                     disabled: selectedCodes.isEmpty) {
                     // 切女优页选演员；本页勾选与多选状态
@@ -1402,11 +1374,6 @@ struct EntryGridView: View {
                     store.beginClassification(
                         codes: selectedCodes,
                         sourceToken: classifyToken)
-                }
-                selectionPillButton(
-                    title: "刮削", systemImage: "sparkles",
-                    disabled: selectedCodes.isEmpty) {
-                    showScrapeOptions = true
                 }
                 selectionPillButton(
                     title: "删除", systemImage: "trash",
@@ -3072,12 +3039,6 @@ struct ActressGridView: View {
         }
         .disabled(store.isActressBatchCoverBusy)
         Button {
-            store.completeActressProfile(name: group.name)
-        } label: {
-            Label("补全人物资料（minnano/Wiki）",
-                  systemImage: "person.text.rectangle")
-        }
-        Button {
             batchCoverPlan = store.actressBatchCoverPlan(
                 actress: group.name, action: .scrape)
         } label: {
@@ -3199,15 +3160,6 @@ struct ActressGridView: View {
             Text("\(group.entries.count) 部")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            if let profile = store.actressProfiles[group.name],
-               let info = [profile.agency,
-                           profile.aliases?.first]
-                .compactMap({ $0 }).first {
-                Text(info)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
         }
         .frame(maxWidth: .infinity)
         // 头像图关了触摸（防溢出抢相邻格），整格加矩形

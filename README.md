@@ -1,6 +1,6 @@
 # Noir
 
-当前版本：v2.8.8（build 288）
+当前版本：v2.8.2（build 274）
 
 Noir 是一款为 115 网盘打造的 iOS 媒体库软件。它把网盘里的影片整理成海报墙式的片库：自动刮削封面和影片资料，按女优、类型、格式分类，点开就能看详情、挂字幕、直接播放，并记住每部片的播放进度。界面跟随系统深色/浅色模式，iPhone、iPad、横屏、竖屏和分屏都能正常使用。
 
@@ -98,7 +98,3 @@ Noir 是一款为 115 网盘打造的 iOS 媒体库软件。它把网盘里的�
 - 不要改备份兼容名 `KinoBackup`、`.kinobackup`、`com.av115.kinobackup`：改了旧备份包就导入不了。
 - 不要改产品名 `MediaPlayer` 和模块名 `MediaLibraryApp`：模块名是为了避开系统 MediaPlayer 框架，改回去会冲突。
 - 升级安装用同签名覆盖安装，不要先删旧 App，删了本地片库数据就没了。重要数据先在 App 里导出备份包。
-
-Noir 2.8.9: studio labels from existing maker, parallel short-timeout scraping (build retry).
-
-Build retrigger 2026-12-31 (runner queue cancelled, no code change).

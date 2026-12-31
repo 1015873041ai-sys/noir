@@ -3377,14 +3377,6 @@ final class LibraryStore: ObservableObject {
                         code: CoverCache.avatarCacheKey(for: lead))
                 }
                 if metadata.source == nil { metadata.source = name }
-                // 2.8.9：JavDB 刮到的 maker 直接标确认进片商标签，
-                // 不再出现刮到了却不显示。番号已在上面严格核对。
-                if name.hasPrefix("JavDB"),
-                   let maker = metadata.maker, !maker.isEmpty {
-                    metadata.maker = StudioBrand.canonicalName(maker)
-                    metadata.studioConfirmed = true
-                    metadata.studioSource = name
-                }
                 // JavDB API 已按性别过滤并带主演头像，标记演员信息
                 // 已校验；网页/兜底源不标记，下次手动刮削时只
                 // 同步女优大头照（见 syncLeadActressAvatars）。
@@ -3423,7 +3415,7 @@ final class LibraryStore: ObservableObject {
                     "JavDB 核对失败：" + reasons.joined(separator: "；")
             ])
         }
-        for source in FallbackScrapers.orderedSources(for: code)
+        for source in FallbackSource.allCases
         where source.isEnabled && source.applies(to: code) {
             // 源间小间隔，降低触发反爬的概率。
             try? await Task.sleep(nanoseconds: 400_000_000)

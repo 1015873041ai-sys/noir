@@ -84,7 +84,7 @@ extension LibraryStore {
             magic: KinoBackupManifest.magicValue,
             formatVersion: KinoBackupManifest.currentFormatVersion,
             exportedAt: Date(),
-            appVersion: "2.8.5",
+            appVersion: "2.7.4",
             entries: backupEntries,
             unrecognizedFiles: unrecognizedFiles,
             uncategorizedFolders: uncategorizedFolders,
@@ -101,8 +101,7 @@ extension LibraryStore {
                 KinoBackupManifest.CoverInfo(
                     key: $0.key, fileName: "\($0.key).jpg",
                     size: $0.size, modifiedAt: $0.modifiedAt)
-            },
-            followedNewReleases: FollowedReleaseStore.load())
+            })
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
@@ -367,9 +366,6 @@ extension LibraryStore {
         _ manifest: KinoBackupManifest,
         stagingAvatars: URL
     ) -> (applied: Int, actresses: Int, performers: Int, restoredAvatars: Int, skipped: Int) {
-        if let releases = manifest.followedNewReleases {
-            FollowedReleaseStore.save(releases)
-        }
         guard let backupProfiles = manifest.actressProfiles
         else { return (0, 0, 0, 0, 0) }
         var avatarInfoByKey: [String: KinoBackupManifest.CoverInfo]
@@ -893,20 +889,6 @@ extension LibraryStore {
             result.leadActressAvatarURL =
                 result.leadActressAvatarURL
                 ?? backup.leadActressAvatarURL
-        }
-        // 剧照/片商确认（2.8.4）：确认标记随备份走，
-        // 恢复一致；本地已确认不被旧备份冲掉，备份已
-        // 确认而本地没有时采用备份的片商与渠道。
-        if backup.studioConfirmed == true,
-           result.studioConfirmed != true {
-            result.maker = backup.maker ?? result.maker
-            result.studioConfirmed = true
-            result.studioSource = backup.studioSource
-        }
-        if (result.stillURLs ?? []).isEmpty,
-           !(backup.stillURLs ?? []).isEmpty {
-            result.stillURLs = backup.stillURLs
-            result.stillSource = backup.stillSource
         }
         return result
     }

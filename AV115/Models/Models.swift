@@ -203,16 +203,6 @@ struct MovieMetadata: Codable, Hashable {
     /// （见 LibraryStore.syncLeadActressAvatars），启动不偷跑、
     /// 不整部重刮，其余元数据不动。
     var actressInfoVersion: Int? = nil
-    /// 高清剧照 URL 列表（2.8.3）。旧缓存/旧备份无此字段。
-    var stillURLs: [String]? = nil
-    /// 剧照来源渠道（DMM/JavDB/JavBus/片商官网/r18.dev）。
-    var stillSource: String? = nil
-    /// 片商已由用户手动全量刮削确认（2.8.4）。只有 true
-    /// 才进片商分类；旧 maker 字段（旧备份/自动刮削同步）
-    /// 不直接进分类，没刮的不许自己同步出现。旧数据 nil。
-    var studioConfirmed: Bool? = nil
-    /// 片商确认渠道（DMM/MGStage/DUGA/片商官网等正规渠道）。
-    var studioSource: String? = nil
 
     /// 文件名兜底条目的来源标记：导入后刮削不到时标题直接用
     /// 视频文件名、封面用 115 生成图（无则占位），条目正常进
@@ -531,14 +521,6 @@ struct ActressProfile: Codable, Hashable, Identifiable {
     var category: ActressProfileCategory = .actress
     var categoryChosen: Bool = false
     var customAvatarKey: String? = nil
-    /// 是否关注新作（2.8.3，手动关注）。旧数据无此字段。
-    var isFollowed: Bool? = nil
-    /// 人物资料（2.8.7，minnano-av/素人Wiki/av_neme 补全，
-    /// 只填空不覆盖）：别名、事务所、生日、来源。
-    var aliases: [String]? = nil
-    var agency: String? = nil
-    var birthday: String? = nil
-    var profileSource: String? = nil
     var updatedAt: Date = Date()
     var id: String { name }
 }
