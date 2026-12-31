@@ -1727,26 +1727,30 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             } else {
                 // 原画直连：原始文件直链，不带转码参数；
                 // 直链绑定获取时的 UA，播放必须带相同 UA。
-                let url = try await store.client().fetchDownloadURL(
+                let link = try await store.client().fetchDownloadLink(
                     pickcode: request.file.pickcode, userAgent: userAgent)
+                let url = link.url
                 guard gen == generation else { return }
                 originalURL = url
                 statusText = "正在加载影片…"
                 if request.file.isPlayableByAVPlayer {
                     let ok = try await startAVPlayer(
                         url: url, userAgent: userAgent, store: store,
-                        resumeTarget: resumeTarget)
+                        resumeTarget: resumeTarget,
+                        playbackCookie: link.cookieHeader)
                     guard gen == generation else { return }
                     if !ok {
                         // 容器是 mp4 但编码不支持，改走 VLC 内核。
                         startVLC(url: url, userAgent: userAgent,
-                                 resumeTarget: resumeTarget)
+                                 resumeTarget: resumeTarget,
+                                 cookieHeader: link.cookieHeader)
                     }
                 } else {
                     // MKV 等全格式走 VLC 内核原画播放
                     // （ISO 已在上面分流，不会走到这里）。
                     startVLC(url: url, userAgent: userAgent,
-                             resumeTarget: resumeTarget)
+                             resumeTarget: resumeTarget,
+                             cookieHeader: link.cookieHeader)
                 }
             }
             // 内置源要等 VLC 真正出画/拿到时长才撤加载层
@@ -1805,9 +1809,14 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// 返回 false 表示该地址 AVPlayer 播不了（调用方决定回退）。
     private func startAVPlayer(url: URL, userAgent: String,
                                store: LibraryStore,
-                               resumeTarget: Double?) async throws -> Bool {
+                               resumeTarget: Double?,
+                               playbackCookie: String? = nil) async throws -> Bool {
         var headers = ["User-Agent": userAgent]
-        if let cookie = store.cookie, !cookie.isEmpty {
+        // 取链下发的 Cookie 优先（chrome 通道直链 CDN 校验它）；
+        // 没有时回退登录 Cookie（转码 HLS 路径）。
+        if let playbackCookie, !playbackCookie.isEmpty {
+            headers["Cookie"] = playbackCookie
+        } else if let cookie = store.cookie, !cookie.isEmpty {
             headers["Cookie"] = cookie
         }
         let asset = AVURLAsset(
@@ -1819,6 +1828,8 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         usesVLC = false
         resetSpeed()
         let item = AVPlayerItem(asset: asset)
+        // 原画码率高，前向缓冲放大到约 10 秒抗抖动/限速。
+        item.preferredForwardBufferDuration = 10
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         avPlayer = player
@@ -1937,12 +1948,13 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     /// isoBuiltIn = 本地代理的 ISO 主片流：原画码率大
     /// （蓝光可达数十 Mbps），缓存放大到 8 秒抗抖动；
-    /// 普通直链仍 1 秒（3 秒缓存会让倍速切换要等管线
-    /// 排空才体感生效，延迟三四秒的元凶）。倍速/音轨/
+    /// 普通原画直链 6 秒（旧 1 秒在直链限速/抖动时
+    /// 反复缓冲变糊，代价是倍速切换延迟略增）。倍速/音轨/
     /// 内嵌字幕/续播两条路共用同一套 VLC 逻辑。
     private func startVLC(url: URL, userAgent: String,
                           resumeTarget: Double?,
-                          isoBuiltIn: Bool = false) {
+                          isoBuiltIn: Bool = false,
+                          cookieHeader: String? = nil) {
         usesVLC = true
         avPlayer = nil
         resetSpeed()
@@ -1957,7 +1969,7 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             return
         }
-        let caching = isoBuiltIn ? 8000 : 1000
+        let caching = isoBuiltIn ? 8000 : 6000
         let options: [String: Any] = [
             ":http-user-agent": userAgent,
             ":network-caching": caching,
@@ -1975,6 +1987,17 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // 直链喂 VLC，内置源喂的是 .m2ts/.vob 主片流，
         // 不需要 DVD 导航模块。
         media.addOptions(options)
+        // 透传取链下发的 Cookie 到 VLC cookie jar：
+        // chrome 通道直链 CDN 校验它，缺失可能被限速。
+        if let cookieHeader, !cookieHeader.isEmpty,
+           let host = url.host, !host.isEmpty {
+            for pair in cookieHeader.split(separator: ";") {
+                let trimmed = pair.trimmingCharacters(in: .whitespaces)
+                if trimmed.contains("=") {
+                    media.storeCookie(trimmed, forHost: host, path: "/")
+                }
+            }
+        }
         vlcPlayer.media = media
         vlcResumeTarget = resumeTarget
         vlcPlayer.play()
@@ -2249,12 +2272,17 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             if let localData = subtitle.localData {
                 data = localData
             } else if let pickcode = subtitle.pickcode {
-                let url = try await store.client().fetchDownloadURL(
+                let link = try await store.client().fetchDownloadLink(
                     pickcode: pickcode,
                     userAgent: Pan115Client.userAgent)
-                var download = URLRequest(url: url)
+                var download = URLRequest(url: link.url)
                 download.setValue(Pan115Client.userAgent,
                                   forHTTPHeaderField: "User-Agent")
+                if let cookieHeader = link.cookieHeader,
+                   !cookieHeader.isEmpty {
+                    download.setValue(cookieHeader,
+                                      forHTTPHeaderField: "Cookie")
+                }
                 let (downloaded, _) = try await URLSession.shared
                     .data(for: download)
                 data = downloaded

@@ -149,6 +149,15 @@ struct Pan115Client {
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     var cookie: String?
+
+    /// 取链结果：直链 + 取链响应下发的 Cookie。
+    /// chrome 通道直链（f=3）CDN 会校验该 Cookie，播放时
+    /// 必须透传，否则可能被限速；安卓通道（f=1）只绑 UA，
+    /// cookieHeader 可能为空。
+    struct DownloadLink {
+        let url: URL
+        let cookieHeader: String?
+    }
     /// 扫码绑定的终端（兑换 Cookie 时用；取 token/二维码图固定走 web）。
     /// 放在实例上，登录流程中途不要更换。
     var appType: String = LoginAppType.saved.rawValue
@@ -967,16 +976,22 @@ struct Pan115Client {
 
     /// 按 pickcode 获取文件直链（在线播放用，原画直连不转码）。
     ///
-    /// 主路径：POST https://proapi.115.com/app/chrome/downurl?t=<时间戳>，
-    /// 表单参数 data = m115 加密({"pickcode": pickcode})，带网页登录
-    /// Cookie 与 UA；响应 data 需 m115 解密，解密后为
-    /// {<pickcode>: {file_name, file_size, pick_code, url: {url: "https://..."}}}。
-    /// 这是 115driver / Alist 的同款做法，网页 Cookie 可用。
-    /// 回退：Android 接口 https://proapi.115.com/android/2.0/ufile/download，
-    /// 同样 m115 加密（参数名 pick_code），解密后为 {url: "https://..."}；
-    /// 该接口不认网页 Cookie，仅作兜底。
+    /// 主路径：Android 接口 https://proapi.115.com/android/2.0/ufile/download，
+    /// m115 加密（参数名 pick_code），解密后为 {url: "https://..."}。
+    /// 该通道直链（f=1）只绑定 UA，CDN 不额外校验 Cookie，
+    /// 原画播放不易被限速，故优先。
+    /// 回退：POST https://proapi.115.com/app/chrome/downurl?t=<时间戳>，
+    /// 表单参数 data = m115 加密({"pickcode": pickcode})，解密后为
+    /// {<pickcode>: {file_name, file_size, pick_code, url: {url: "https://..."}}}；
+    /// 该通道直链（f=3）CDN 还校验取链响应下发的 Cookie，
+    /// 播放时须透传 DownloadLink.cookieHeader。
     /// - Parameter userAgent: 获取直链用的 UA，播放时必须带同一个（直链绑定 UA）。
     func fetchDownloadURL(pickcode: String, userAgent: String = Pan115Client.userAgent) async throws -> URL {
+        try await fetchDownloadLink(pickcode: pickcode, userAgent: userAgent).url
+    }
+
+    /// 同 fetchDownloadURL，但保留取链响应下发的 Cookie 供播放透传。
+    func fetchDownloadLink(pickcode: String, userAgent: String = Pan115Client.userAgent) async throws -> DownloadLink {
         guard let cookie, !cookie.isEmpty else { throw Pan115Error.notLoggedIn }
         guard !pickcode.isEmpty else {
             throw Pan115Error.server("该文件没有 pickcode，无法获取播放直链，请重新扫描")
@@ -984,8 +999,8 @@ struct Pan115Client {
         var errors: [String] = []
         var sawLoginExpired = false
         let attempts: [(endpoint: String, payload: [String: String])] = [
-            ("https://proapi.115.com/app/chrome/downurl", ["pickcode": pickcode]),
             ("https://proapi.115.com/android/2.0/ufile/download", ["pick_code": pickcode]),
+            ("https://proapi.115.com/app/chrome/downurl", ["pickcode": pickcode]),
         ]
         for attempt in attempts {
             do {
@@ -1012,7 +1027,7 @@ struct Pan115Client {
     private func fetchDownloadURL(
         endpoint: String, payload: [String: String],
         cookie: String, userAgent: String
-    ) async throws -> URL {
+    ) async throws -> DownloadLink {
         let key = M115Cipher.generateKey()
         guard let plain = try? JSONSerialization.data(withJSONObject: payload),
               let data = M115Cipher.encode(plain, key: key) else {
@@ -1034,7 +1049,7 @@ struct Pan115Client {
         // 115driver 的 resty SetFormData 用 url.Values.Encode，同为严格编码。
         request.httpBody = "data=\(Self.formEncode(data))".data(using: .utf8)
 
-        let (responseData, _) = try await perform(request)
+        let (responseData, response) = try await perform(request)
         guard let json = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
             throw Pan115Error.message("直链接口响应不是 JSON，接口可能已变更")
         }
@@ -1060,7 +1075,21 @@ struct Pan115Client {
               url.scheme == "https" || url.scheme == "http" else {
             throw Pan115Error.message("直链接口未返回可用地址，可能需要 115 会员或文件已删除")
         }
-        return url
+        // 保留取链响应下发的 Cookie：chrome 通道直链 CDN
+        // 会校验它，播放时透传（AVPlayer 请求头 / VLC cookie jar）。
+        var cookieHeader: String?
+        if let http = response as? HTTPURLResponse,
+           let headerFields = http.allHeaderFields as? [String: String],
+           let requestURL = request.url {
+            let pairs = HTTPCookie.cookies(
+                withResponseHeaderFields: headerFields, for: requestURL)
+                .filter { !$0.value.isEmpty }
+                .map { "\($0.name)=\($0.value)" }
+            if !pairs.isEmpty {
+                cookieHeader = pairs.joined(separator: "; ")
+            }
+        }
+        return DownloadLink(url: url, cookieHeader: cookieHeader)
     }
 
     /// 防御性提取直链：兼容 chrome 解密后的
