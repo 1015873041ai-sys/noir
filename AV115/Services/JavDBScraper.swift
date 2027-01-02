@@ -157,16 +157,13 @@ struct JavDBScraper {
             }
         }
         let urls = pairs.map { $0.large }
-        let flags = await withTaskGroup(of: (Int, Bool).self) { group in
-            for (i, url) in urls.enumerated() {
-                group.addTask {
-                    (i, await StillHTTP.imageReachable(
-                        url, referer: "https://javdb.com/"))
-                }
-            }
-            var collected: [(Int, Bool)] = []
-            for await item in group { collected.append(item) }
-            return collected.sorted { $0.0 < $1.0 }.map { $0.1 }
+        // 串行验图：此前 20 张并发打 JavDB 图床，是触发
+        // 账号风控的来源之一；逐张验、张间留间隔。
+        var flags: [Bool] = []
+        for url in urls {
+            flags.append(await StillHTTP.imageReachable(
+                url, referer: "https://javdb.com/"))
+            try? await Task.sleep(nanoseconds: 500_000_000)
         }
         let stills = zip(pairs, flags).filter { $0.1 }.map { $0.0 }
         guard !stills.isEmpty else {
