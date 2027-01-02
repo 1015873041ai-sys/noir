@@ -69,6 +69,19 @@ struct ContentView: View {
                 .environmentObject(store)
                 .interactiveDismissDisabled(true)
         }
+        // 手动 JavDB 剧照预览确认：刮完先看，保存才入库。
+        // 没刮到清单打开时由清单自己呈现，根视图不抢。
+        .sheet(item: Binding(
+            get: { (isLocked || store.javDBPreviewHostInMissedList)
+                ? nil : store.javDBStillPreview },
+            set: { if $0 == nil {
+                store.resolveJavDBStillPreview(save: false)
+            } }
+        )) { preview in
+            JavDBStillPreviewView(preview: preview)
+                .environmentObject(store)
+                .interactiveDismissDisabled(true)
+        }
         // 文件 App 里点 .kinobackup 备份包直接导入合并。
         .onOpenURL { url in
             guard url.pathExtension.lowercased() == "kinobackup"
@@ -1155,25 +1168,95 @@ struct SettingsView: View {
             coverUsage = usage
         }
         .overlay {
-            if store.isBackupWorking {
-                VStack(spacing: 16) {
-                    Text(store.backupProgressTitle).font(.headline)
-                    ProgressView(value: store.backupProgress)
-                    Text("\(Int(store.backupProgress * 100))%")
+            if let completion = store.backupCompletion {
+                // 完成卡：真实计数 + 质检结论。导出点
+                // 「好」后接着弹分享面板存文件。
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(.green)
+                    Text(completion.title)
+                        .font(.title3.bold())
+                    Text(completion.countsLine)
+                        .font(.headline)
+                    Text(completion.actressLine)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    Text(completion.detailLine)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("好") {
+                        store.backupCompletion = nil
+                        if exportedBackupURL != nil {
+                            showBackupShare = true
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 6)
                 }
                 .padding(28)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                .frame(maxWidth: 340)
+                .background(.regularMaterial,
+                            in: RoundedRectangle(cornerRadius: 24))
                 .padding(40)
+            } else if store.isBackupWorking {
+                // 胶囊大字进度：百分比绑真实工作量，
+                // 阶段文字与实际阶段一致（打包/质检/
+                // 解包/合并/写入封面/建立索引）。
+                VStack(spacing: 14) {
+                    Text(store.backupProgressTitle).font(.headline)
+                    // 填充宽度严格等于百分比（2.9.5 修：
+                    // 旧版最小宽度 84=胶囊高度，低百分比
+                    // 蓝色变成一个圆球、宽度与数字对不上）。
+                    // 用矩形填充 + 胶囊裁剪，低百分比也是
+                    // 一条贴左的蓝色带；数字压在蓝色上变白、
+                    // 在底色上保持主色，始终可读。
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.secondary.opacity(0.18))
+                        Rectangle()
+                            .fill(Color.accentColor)
+                            .frame(width: 260 * min(max(
+                                store.backupProgress, 0), 1))
+                        Text("\(min(99, max(1, Int(store.backupProgress * 100))))%")
+                            .font(.system(size: 40, weight: .bold,
+                                          design: .rounded))
+                            .foregroundStyle(.primary)
+                            .frame(width: 260)
+                        Text("\(min(99, max(1, Int(store.backupProgress * 100))))%")
+                            .font(.system(size: 40, weight: .bold,
+                                          design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 260)
+                            .mask(alignment: .leading) {
+                                Rectangle().frame(
+                                    width: 260 * min(max(
+                                        store.backupProgress, 0), 1))
+                            }
+                    }
+                    .clipShape(Capsule())
+                    .frame(width: 260, height: 84)
+                    .animation(.linear(duration: 0.15),
+                               value: store.backupProgress)
+                    if !store.backupProgressPhase.isEmpty {
+                        Text(store.backupProgressPhase)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(24)
+                .background(.regularMaterial,
+                            in: RoundedRectangle(cornerRadius: 24))
+                .padding(24)
             }
         }
         .sheet(isPresented: $showBackupImporter) {
             BackupDocumentPicker { url in
                 Task {
                     do {
-                        backupResultMessage =
-                            try await store.importBackupPackage(
-                                from: url, mode: .merge)
+                        _ = try await store.importBackupPackage(
+                            from: url, mode: .merge)
                     } catch {
                         backupResultMessage =
                             "导入失败：\(error.localizedDescription)"
@@ -1182,9 +1265,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showBackupShare, onDismiss: {
-            if !store.backupStatusText.isEmpty {
-                backupResultMessage = store.backupStatusText
-            }
+            exportedBackupURL = nil
         }) {
             if let exportedBackupURL {
                 ActivityShareView(items: [exportedBackupURL])
@@ -1340,7 +1421,6 @@ struct SettingsView: View {
                     do {
                         exportedBackupURL =
                             try await store.exportBackupPackage()
-                        showBackupShare = true
                     } catch {
                         backupResultMessage =
                             "导出失败：\(error.localizedDescription)"
@@ -1623,7 +1703,7 @@ struct SettingsView: View {
 
 extension SettingsView {
     /// 关于页版本（2.0 全新 UI）。
-    static var versionText: String { "v2.8.2" }
+    static var versionText: String { "v2.9.5" }
 }
 
 // MARK: - 设置行组件

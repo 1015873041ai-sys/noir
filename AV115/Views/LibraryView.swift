@@ -33,6 +33,7 @@ struct LibraryView: View {
     /// （iPad 全部 277 个胶囊下滑卡顿，用户手动
     /// 展开才显示全部）；仅本次会话，重启回默认。
     @State private var genreExpanded = false
+    @State private var deleteStillsEntryID: String?
 
     private var visible: [LibraryEntry] { store.visibleEntries }
 
@@ -82,6 +83,25 @@ struct LibraryView: View {
             .background(AppTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .playerCover(item: $playbackRequest, store: store)
+            .confirmationDialog(
+                "删除这部影片的剧照？",
+                isPresented: Binding(
+                    get: { deleteStillsEntryID != nil },
+                    set: { if !$0 { deleteStillsEntryID = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("删除此剧照", role: .destructive) {
+                    if let id = deleteStillsEntryID {
+                        store.deleteStills(entryID: id)
+                    }
+                    deleteStillsEntryID = nil
+                }
+                Button("取消", role: .cancel) {
+                    deleteStillsEntryID = nil
+                }
+            } message: {
+                Text("只删这部片的全部剧照，影片、封面、预告片不动。")
+            }
         }
         .immersiveStatusBar()
         .onChange(of: sortOrder) { order in
@@ -408,6 +428,11 @@ struct LibraryView: View {
                 Label("播放", systemImage: "play.fill")
             }
         }
+        Button(role: .destructive) {
+            deleteStillsEntryID = entry.id
+        } label: {
+            Label("删除此剧照", systemImage: "trash")
+        }
         if store.progress(for: entry.id) != nil {
             Button(role: .destructive) {
                 store.clearProgress(code: entry.id)
@@ -514,7 +539,9 @@ struct PosterCell: View, Equatable {
                 .overlay {
                     CachedImageView(
                         code: entry.code, urlString: entry.posterURL,
-                        cacheKey: entry.posterCacheKey, mode: .fill,
+                        cacheKey: entry.posterCacheKey,
+                        fallbackCacheKey: entry.mainCoverCacheKey,
+                        mode: .fill,
                         cropRightHalf: entry.posterNeedsRightHalfCrop,
                         maxPixelDimension: 420,
                         revision: coverRevision)
@@ -540,31 +567,37 @@ struct PosterCell: View, Equatable {
                             .padding(6)
                     }
                 }
-                .overlay(alignment: .topLeading) {
-                    if entry.hasSubtitles {
-                        Text("字幕")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(
-                                Color.black.opacity(0.55)))
-                            .padding(6)
-                    }
-                }
                 .overlay(alignment: .bottom) {
                     if let fraction = progress?.fraction {
                         PlaybackProgressBar(fraction: fraction)
                     }
                 }
-            Text(entry.code)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            // 番号后气泡（2.9.5 定版）：蓝实底「预览图N」+
+            // 红实底「字幕」，与番号同字号、垂直对齐，
+            // 不再压封面。一个气泡时恒跟在番号后同一行，
+            // 番号太长截断让位、气泡不掉行；两个气泡时
+            // 气泡整行落到番号下方。番号绝不 fixedSize：
+            // 长文件名番号会把格子撑爆、封面标题叠到
+            // 相邻格（2.9.4 真机回归，2.9.3 是截断的）。
+            if hasPreviewBadge && entry.hasSubtitles {
+                codeText
+                HStack(alignment: .center, spacing: 4) {
+                    previewBadge
+                    subtitleBadge
+                }
+            } else {
+                HStack(alignment: .center, spacing: 4) {
+                    codeText
+                    previewBadge
+                    subtitleBadge
+                }
+            }
             Text(entry.displayTitle)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -574,6 +607,53 @@ struct PosterCell: View, Equatable {
         // 才触发）。contentShape 锁定矩形热区，图片本身
         // 在 CachedImageView 里关触摸，只作展示。
         .contentShape(Rectangle())
+    }
+
+    private var hasPreviewBadge: Bool {
+        entry.previewImageCount > 0
+    }
+
+    /// 番号一行截断（省略号），宽度只占格子剩余空间：
+    /// 气泡 fixedSize 优先，番号让位，格子宽度不变。
+    private var codeText: some View {
+        Text(entry.code)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var previewBadge: some View {
+        if entry.previewImageCount > 0 {
+            Text("预览图\(entry.previewImageCount)")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(
+                    Color(red: 0, green: 0.478, blue: 1.0)))
+                .layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder
+    private var subtitleBadge: some View {
+        if entry.hasSubtitles {
+            Text("字幕")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(
+                    Color(red: 1.0, green: 0.176, blue: 0.333)))
+                .layoutPriority(1)
+        }
     }
 
     private var ratingText: String? {
@@ -667,7 +747,13 @@ struct TagCapsuleGrid: View {
         } + genreGroups.map { group in
             TagCapsuleItem(
                 value: group.value, entries: group.entries,
-                kind: .genre, moveMode: .none,
+                kind: group.value == LibraryEntry.previewTagName
+                    ? .preview
+                    : group.value == LibraryEntry.noPreviewTagName
+                        ? .noPreview
+                        : group.value == LibraryEntry.subtitleTagName
+                            ? .subtitle : .genre,
+                moveMode: .none,
                 sortKey: "genre:\(group.value)")
         }
     }
@@ -744,37 +830,36 @@ struct TagCapsuleView: View {
     let count: Int
     let kind: Kind
 
-    enum Kind { case mkv, iso, merged, genre }
+    enum Kind { case mkv, iso, merged, preview, noPreview, subtitle, genre }
 
     var body: some View {
         let dark = colorScheme == .dark
         let background: Color
         let foreground: Color
+        // 置顶六标签全实底（2.9.4 定色，深浅色同色）：
+        // MKV 绿、ISO 紫、合并条目珊瑚橘、有预览图蓝、
+        // 无预览图樱花粉黑字、有字幕红。普通类型标签
+        // 保持原灰底玻璃样式不变。
         switch kind {
         case .mkv:
-            background = dark
-                ? Color(red: 0.07, green: 0.23, blue: 0.36)
-                : Color(red: 0.86, green: 0.93, blue: 1.0)
-            foreground = dark
-                ? Color(red: 0.39, green: 0.71, blue: 1.0)
-                : Color(red: 0, green: 0.44, blue: 0.89)
+            background = Color(red: 0.157, green: 0.722, blue: 0.294)
+            foreground = .white
         case .iso:
-            background = dark
-                ? Color(red: 0.24, green: 0.12, blue: 0.32)
-                : Color(red: 0.94, green: 0.89, blue: 1.0)
-            foreground = dark
-                ? Color(red: 0.82, green: 0.55, blue: 1.0)
-                : Color(red: 0.54, green: 0.27, blue: 0.67)
+            background = Color(red: 0.686, green: 0.322, blue: 0.871)
+            foreground = .white
         case .merged:
-            background = dark
-                ? Color(red: 0.36, green: 0.20, blue: 0.04)
-                : Color(red: 1.0, green: 0.93, blue: 0.82)
-            foreground = dark
-                ? Color(red: 1.0, green: 0.65, blue: 0.25)
-                : Color(red: 0.85, green: 0.45, blue: 0)
+            background = Color(red: 1.0, green: 0.42, blue: 0.29)
+            foreground = .white
+        case .preview:
+            background = Color(red: 0, green: 0.478, blue: 1.0)
+            foreground = .white
+        case .noPreview:
+            background = Color(red: 1.0, green: 0.561, blue: 0.686)
+            foreground = .black
+        case .subtitle:
+            background = Color(red: 1.0, green: 0.176, blue: 0.333)
+            foreground = .white
         case .genre:
-            // 浅色浅灰实底：首页与标签页底板都是纯白，
-            // 白胶囊会隐形只剩文字飘着。
             background = dark
                 ? Color(red: 0.17, green: 0.17, blue: 0.18)
                 : Color(uiColor: .systemGray6)
@@ -797,11 +882,24 @@ struct TagCapsuleView: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
         .frame(height: 52)
-        // 玻璃胶囊底 + 极淡的原色染色：MKV/ISO/类型
-        // 靠文字色与淡染色区分，等宽等高不变。
-        .background(background.opacity(0.45), in: Capsule())
-        .liquidGlass(in: Capsule())
+        .background(
+            kind == .genre ? background.opacity(0.45) : background,
+            in: Capsule())
+        .modifier(TagGlassModifier(enabled: kind == .genre))
         .contentShape(Capsule())
+    }
+}
+
+/// 普通类型标签保留液态玻璃，置顶实底标签不叠
+/// 玻璃材质，颜色纯实底不被染色冲淡。
+private struct TagGlassModifier: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.liquidGlass(in: Capsule())
+        } else {
+            content
+        }
     }
 }
 
@@ -876,7 +974,10 @@ struct EntryGridView: View {
     @State private var selectedCodes: Set<String> = []
     @State private var showDeleteConfirm = false
     @State private var singleDeleteCode: String?
+    @State private var deleteStillsCode: String?
     @State private var showMovePicker = false
+    @State private var stillMissed: [StillMiss] = []
+    @State private var showStillMissed = false
     /// 演员归类来源令牌：完成通知凭它认领本页。
     @State private var classifyToken = UUID()
     @State private var showCreateFolder = false
@@ -988,6 +1089,12 @@ struct EntryGridView: View {
                                         Label("播放",
                                               systemImage: "play.fill")
                                     }
+                                }
+                                Button(role: .destructive) {
+                                    deleteStillsCode = entry.id
+                                } label: {
+                                    Label("删除此剧照",
+                                          systemImage: "trash")
                                 }
                                 Button(role: .destructive) {
                                     singleDeleteCode = entry.id
@@ -1106,6 +1213,8 @@ struct EntryGridView: View {
         .overlay(alignment: .bottom) {
             if isSelecting {
                 selectionBar(displayed)
+                    .transition(.move(edge: .bottom)
+                        .combined(with: .opacity))
             }
         }
         .background(AppTheme.background.ignoresSafeArea())
@@ -1117,6 +1226,9 @@ struct EntryGridView: View {
                    value: displayed.map { $0.id })
         .animation(AppAnimation.standard,
                    value: currentSortOrder)
+        .sheet(isPresented: $showStillMissed) {
+            StillMissedListView(missed: stillMissed)
+        }
         .confirmationDialog(
             "删除所选 \(selectedCodes.count) 部影片？",
             isPresented: $showDeleteConfirm,
@@ -1148,6 +1260,23 @@ struct EntryGridView: View {
             Button("取消", role: .cancel) { singleDeleteCode = nil }
         } message: {
             Text("只删除媒体库导入记录，不会删除 115 网盘源文件。")
+        }
+        .confirmationDialog(
+            "删除这部影片的剧照？",
+            isPresented: Binding(
+                get: { deleteStillsCode != nil },
+                set: { if !$0 { deleteStillsCode = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除此剧照", role: .destructive) {
+                if let code = deleteStillsCode {
+                    store.deleteStills(entryID: code)
+                }
+                deleteStillsCode = nil
+            }
+            Button("取消", role: .cancel) { deleteStillsCode = nil }
+        } message: {
+            Text("只删这部片的全部剧照，影片、封面、预告片不动。")
         }
         // 全页排序只在用户点选时写入。此前靠 @State
         // 初值 + onChange 回写：NavigationLink 目的地
@@ -1380,6 +1509,39 @@ struct EntryGridView: View {
                     disabled: selectedCodes.isEmpty || !canDelete,
                     destructive: true) {
                     showDeleteConfirm = true
+                }
+            }
+            HStack(spacing: 8) {
+                selectionPillButton(
+                    title: "刮剧照", systemImage: "photo.on.rectangle",
+                    disabled: selectedCodes.isEmpty || store.isScraping) {
+                    let ids = selectedCodes
+                    withAnimation(AppAnimation.standard) {
+                        exitSelection()
+                    }
+                    store.scrapeStills(entryIDs: ids,
+                                       manualJavDB: false) { missed in
+                        if !missed.isEmpty {
+                            stillMissed = missed
+                            showStillMissed = true
+                        }
+                    }
+                }
+                selectionPillButton(
+                    title: "JavDB手动刮剧照",
+                    systemImage: "hand.tap",
+                    disabled: selectedCodes.isEmpty || store.isScraping) {
+                    let ids = selectedCodes
+                    withAnimation(AppAnimation.standard) {
+                        exitSelection()
+                    }
+                    store.scrapeStills(entryIDs: ids,
+                                       manualJavDB: true) { missed in
+                        if !missed.isEmpty {
+                            stillMissed = missed
+                            showStillMissed = true
+                        }
+                    }
                 }
             }
         }
@@ -1849,6 +2011,7 @@ private struct BatchFrameEntryPickerView: View {
                     code: entry.code,
                     urlString: entry.posterURL,
                     cacheKey: entry.posterCacheKey,
+                    fallbackCacheKey: entry.mainCoverCacheKey,
                     mode: .fill,
                     cropRightHalf:
                         entry.posterNeedsRightHalfCrop,

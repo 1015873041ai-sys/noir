@@ -203,6 +203,12 @@ struct MovieMetadata: Codable, Hashable {
     /// （见 LibraryStore.syncLeadActressAvatars），启动不偷跑、
     /// 不整部重刮，其余元数据不动。
     var actressInfoVersion: Int? = nil
+    /// 2.8.3 预告片/剧照：只存番号核对过的真图 URL，
+    /// 刮不到为 nil 空着，绝不存占位图/串片图。
+    /// Optional 兼容旧缓存与旧备份包解码。
+    var stillURLs: [String]? = nil
+    var trailerURL: String? = nil
+    var stillSource: String? = nil
 
     /// 文件名兜底条目的来源标记：导入后刮削不到时标题直接用
     /// 视频文件名、封面用 115 生成图（无则占位），条目正常进
@@ -321,6 +327,19 @@ struct LibraryEntry: Identifiable, Codable, Equatable {
 
     /// 「有字幕」标签名（类型分类胶囊与海报角标共用）。
     static let subtitleTagName = "有字幕"
+
+    /// 「有预览图 / 无预览图」标签名（2.9.4 类型分类
+    /// 置顶标签；列表气泡只显示有预览图时的张数）。
+    static let previewTagName = "有预览图"
+    static let noPreviewTagName = "无预览图"
+
+    /// 预览图张数：刮削存下的剧照引用数（本地文件
+    /// 引用 stillfile: 与远程 URL 都算已刮到）。
+    var previewImageCount: Int {
+        metadata?.stillURLs?.count ?? 0
+    }
+
+    var hasPreviewImages: Bool { previewImageCount > 0 }
 
     /// 是否有字幕：任一文件匹配到外挂字幕（导入时同名匹配
     /// 写入 VideoFile.subtitles），或播放时发现内嵌字幕轨

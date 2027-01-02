@@ -338,11 +338,29 @@ struct CachedImageView: View {
                     return
                 }
                 // 保留小图顶着，不黑屏；大图好了再换。
-                let loaded = await CoverImageLoader.load(
+                var loaded = await CoverImageLoader.load(
                     memoryKey: memoryKey, cacheKey: key,
                     urlString: urlString,
                     maxPixelDimension: maxPixelDimension,
                     cropRightHalf: cropRightHalf && mode != .fit)
+                // 主图缺失（如海报墙竖版 thumb 没下下来）时，
+                // 回退读磁盘上已下载的发售封面显示，不发网络
+                // 请求、不触发重新刮削；此前 fallback 只查内存，
+                // 封面明明在本地列表仍灰色占位。
+                if loaded == nil, let fallbackCacheKey,
+                   fallbackCacheKey != key {
+                    loaded = await CoverImageLoader.load(
+                        memoryKey: CoverImageLoader.coverMemoryKey(
+                            cacheKey: fallbackCacheKey,
+                            urlString: nil,
+                            maxPixelDimension: maxPixelDimension,
+                            revision: revision,
+                            cropRightHalf: mode == .fill),
+                        cacheKey: fallbackCacheKey,
+                        urlString: nil,
+                        maxPixelDimension: maxPixelDimension,
+                        cropRightHalf: mode == .fill)
+                }
                 guard !Task.isCancelled else { return }
                 image = loaded
                 if let loaded { reportAspect(loaded) }
