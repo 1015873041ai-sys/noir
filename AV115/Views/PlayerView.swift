@@ -1828,8 +1828,10 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         usesVLC = false
         resetSpeed()
         let item = AVPlayerItem(asset: asset)
-        // 原画码率高，前向缓冲放大到约 10 秒抗抖动/限速。
-        item.preferredForwardBufferDuration = 10
+        // 原画码率高，前向缓冲放大到约 20 秒抗连接停滞：
+        // 直链会突然卡住不跑速度，缓冲深才扛得住，
+        // 代价是起播多等几秒。
+        item.preferredForwardBufferDuration = 20
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         avPlayer = player
@@ -1947,9 +1949,10 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     // MARK: VLC
 
     /// isoBuiltIn = 本地代理的 ISO 主片流：原画码率大
-    /// （蓝光可达数十 Mbps），缓存放大到 8 秒抗抖动；
-    /// 普通原画直链 6 秒（旧 1 秒在直链限速/抖动时
-    /// 反复缓冲变糊，代价是倍速切换延迟略增）。倍速/音轨/
+    /// （蓝光可达数十 Mbps），缓存 8 秒抗抖动；
+    /// 普通原画直链 20 秒：直链播放中会突然停滞不跑
+    /// 速度，深缓冲（本地内存缓存）扛停滞，起播慢换稳，
+    /// 并开 http-reconnect 断了自动重连。倍速/音轨/
     /// 内嵌字幕/续播两条路共用同一套 VLC 逻辑。
     private func startVLC(url: URL, userAgent: String,
                           resumeTarget: Double?,
@@ -1969,11 +1972,12 @@ final class PlayerEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             return
         }
-        let caching = isoBuiltIn ? 8000 : 6000
+        let caching = isoBuiltIn ? 8000 : 20000
         let options: [String: Any] = [
             ":http-user-agent": userAgent,
             ":network-caching": caching,
             ":file-caching": caching,
+            ":http-reconnect": NSNull(),
             ":sub-margin": Self.vlcSubtitleMargin,
             ":freetype-rel-fontsize": Self.vlcSubtitleFontSize,
             ":freetype-bold": NSNull(),
