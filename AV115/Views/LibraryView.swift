@@ -541,6 +541,7 @@ struct PosterCell: View, Equatable {
                         code: entry.code, urlString: entry.posterURL,
                         cacheKey: entry.posterCacheKey,
                         fallbackCacheKey: entry.mainCoverCacheKey,
+                        fallbackURLString: entry.coverURL,
                         mode: .fill,
                         cropRightHalf: entry.posterNeedsRightHalfCrop,
                         maxPixelDimension: 420,
@@ -1984,6 +1985,7 @@ private struct BatchFrameEntryPickerView: View {
                     urlString: entry.posterURL,
                     cacheKey: entry.posterCacheKey,
                     fallbackCacheKey: entry.mainCoverCacheKey,
+                    fallbackURLString: entry.coverURL,
                     mode: .fill,
                     cropRightHalf:
                         entry.posterNeedsRightHalfCrop,

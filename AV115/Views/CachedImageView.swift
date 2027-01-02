@@ -139,6 +139,22 @@ enum CoverImageLoader {
         return result
     }
 
+    /// 只读磁盘加载：文件不存在立即返回 nil，不排队、
+    /// 不发网络请求。列表格子先用它查 thumb 与兜底封面，
+    /// 避免 739 个格子先占下载名额等 thumb 网络超时、
+    /// 本地明明有封面却排不到兜底（2.9.7 实测仍灰）。
+    static func loadLocalOnly(memoryKey: String, cacheKey: String,
+                              maxPixelDimension: CGFloat,
+                              cropRightHalf: Bool) async -> UIImage? {
+        if let hit = memoryImage(forKey: memoryKey) { return hit }
+        guard CoverCache.shared.hasCachedFile(for: cacheKey)
+        else { return nil }
+        return await load(memoryKey: memoryKey, cacheKey: cacheKey,
+                          urlString: nil,
+                          maxPixelDimension: maxPixelDimension,
+                          cropRightHalf: cropRightHalf)
+    }
+
     private static func claimInFlight(
         forKey key: String) -> Task<UIImage?, Never>? {
         lock.lock()
@@ -246,15 +262,20 @@ struct CachedImageView: View {
                         revision: revision, cropRightHalf: false))
             }.first
             ?? fallbackCacheKey.flatMap { fk in
-                [420, 900].flatMap { size in
-                    [true, false].compactMap { crop in
-                        CoverImageLoader.memoryImage(forKey:
-                            CoverImageLoader.coverMemoryKey(
-                                cacheKey: fk,
-                                urlString: fallbackURLString,
-                                maxPixelDimension: CGFloat(size),
-                                revision: revision,
-                                cropRightHalf: crop))
+                // 内存兜底键要覆盖详情页实际写入的拼法：
+                // 尺寸含详情 2400 与列表行 160，URL 含
+                // coverURL 与本地加载的 nil 两种。
+                [160, 420, 900, 2400].flatMap { size in
+                    [fallbackURLString, nil].flatMap { url in
+                        [true, false].compactMap { crop in
+                            CoverImageLoader.memoryImage(forKey:
+                                CoverImageLoader.coverMemoryKey(
+                                    cacheKey: fk,
+                                    urlString: url,
+                                    maxPixelDimension: CGFloat(size),
+                                    revision: revision,
+                                    cropRightHalf: crop))
+                        }
                     }
                 }.first
             }
@@ -326,19 +347,18 @@ struct CachedImageView: View {
                     reportAspect(hit)
                     return
                 }
-                // 保留小图顶着，不黑屏；大图好了再换。
-                var loaded = await CoverImageLoader.load(
+                // 先只读磁盘：thumb 命中用 thumb，否则兜底
+                // 封面命中直接显示，零网络、不占下载名额。
+                // 此前先发网络下载 thumb、失败才查兜底，
+                // 739 个格子挤 4 并发等超时，兜底排不到，
+                // 封面明明在本地列表仍灰色占位。
+                var loaded = await CoverImageLoader.loadLocalOnly(
                     memoryKey: memoryKey, cacheKey: key,
-                    urlString: urlString,
                     maxPixelDimension: maxPixelDimension,
                     cropRightHalf: cropRightHalf && mode != .fit)
-                // 主图缺失（如海报墙竖版 thumb 没下下来）时，
-                // 回退读磁盘上已下载的发售封面显示，不发网络
-                // 请求、不触发重新刮削；此前 fallback 只查内存，
-                // 封面明明在本地列表仍灰色占位。
                 if loaded == nil, let fallbackCacheKey,
                    fallbackCacheKey != key {
-                    loaded = await CoverImageLoader.load(
+                    loaded = await CoverImageLoader.loadLocalOnly(
                         memoryKey: CoverImageLoader.coverMemoryKey(
                             cacheKey: fallbackCacheKey,
                             urlString: nil,
@@ -346,7 +366,28 @@ struct CachedImageView: View {
                             revision: revision,
                             cropRightHalf: mode == .fill),
                         cacheKey: fallbackCacheKey,
-                        urlString: nil,
+                        maxPixelDimension: maxPixelDimension,
+                        cropRightHalf: mode == .fill)
+                }
+                // 磁盘两边都缺失才发网络下载 thumb。
+                if loaded == nil {
+                    loaded = await CoverImageLoader.load(
+                        memoryKey: memoryKey, cacheKey: key,
+                        urlString: urlString,
+                        maxPixelDimension: maxPixelDimension,
+                        cropRightHalf: cropRightHalf && mode != .fit)
+                }
+                if loaded == nil, let fallbackCacheKey,
+                   fallbackCacheKey != key, fallbackURLString != nil {
+                    loaded = await CoverImageLoader.load(
+                        memoryKey: CoverImageLoader.coverMemoryKey(
+                            cacheKey: fallbackCacheKey,
+                            urlString: fallbackURLString,
+                            maxPixelDimension: maxPixelDimension,
+                            revision: revision,
+                            cropRightHalf: mode == .fill),
+                        cacheKey: fallbackCacheKey,
+                        urlString: fallbackURLString,
                         maxPixelDimension: maxPixelDimension,
                         cropRightHalf: mode == .fill)
                 }
